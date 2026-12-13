@@ -3,7 +3,14 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { config as defaultConfig } from './config.js'
 import { collectMetrics } from './collect.js'
-import { formatBytes, formatCompact, formatRatio } from './format.js'
+import {
+  formatBytes,
+  formatCompact,
+  formatDuration,
+  formatPercent,
+  formatRatio,
+  formatYears
+} from './format.js'
 
 export function createBadgePayload (badgeConfig, message, shieldsDefaults = defaultConfig.shields) {
   return {
@@ -17,12 +24,34 @@ export function createBadgePayload (badgeConfig, message, shieldsDefaults = defa
   }
 }
 
+function validateMetricValue (key, value, format) {
+  if (format === 'percent') {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100) {
+      throw new TypeError(`Expected percentage between 0 and 100 for metric "${key}", received ${String(value)}`)
+    }
+    return
+  }
+
+  if (!Number.isInteger(value) || value < 0) {
+    throw new TypeError(`Expected non-negative integer for metric "${key}", received ${String(value)}`)
+  }
+}
+
 function formatMetricValue (value, format, activePackages) {
   if (format === 'bytes') {
     return formatBytes(value)
   }
   if (format === 'ratio') {
     return formatRatio(value, activePackages)
+  }
+  if (format === 'percent') {
+    return formatPercent(value)
+  }
+  if (format === 'duration') {
+    return formatDuration(value)
+  }
+  if (format === 'years') {
+    return formatYears(value)
   }
   return formatCompact(value)
 }
@@ -38,19 +67,19 @@ export function buildArtifacts (metrics, {
 
   for (const key of metricKeys) {
     const value = metrics[key]
-    if (!Number.isInteger(value) || value < 0) {
-      throw new TypeError(`Expected non-negative integer for metric "${key}", received ${String(value)}`)
-    }
     const badgeConfig = config.shields.badges[key]
+    validateMetricValue(key, value, badgeConfig.format)
     raw[key] = value
     formatted[key] = formatMetricValue(value, badgeConfig.format, activePackages)
   }
+
+  const latestArticle = metrics.latestArticle ?? null
 
   const stats = {
     updatedAt: now.toISOString(),
     raw,
     formatted,
-    latestArticle: metrics.latestArticle ?? null
+    latestArticle
   }
 
   const files = {
@@ -60,6 +89,14 @@ export function buildArtifacts (metrics, {
   for (const key of metricKeys) {
     const badgeConfig = config.shields.badges[key]
     files[badgeConfig.file] = createBadgePayload(badgeConfig, formatted[key], config.shields)
+  }
+
+  if (config.shields.latestArticle) {
+    files[config.shields.latestArticle.file] = createBadgePayload(
+      config.shields.latestArticle,
+      latestArticle?.title ?? 'n/a',
+      config.shields
+    )
   }
 
   return files
@@ -81,7 +118,7 @@ export async function runBuild ({
   token,
   now = new Date()
 } = {}) {
-  const metrics = await collectMetrics({ config, fetchImpl, token })
+  const metrics = await collectMetrics({ config, fetchImpl, token, now })
   const files = buildArtifacts(metrics, { config, now })
   await writeArtifacts(files, outDir)
   return files

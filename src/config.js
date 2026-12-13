@@ -1,11 +1,14 @@
 export const config = {
   username: 'ivoputzer',
   orgs: ['codin-gg'],
+  careerStartYear: 2012,
+  ciWindowDays: 30,
   runtimeDepsIgnoreList: [],
   requestTimeoutMs: 15_000,
   userAgent: 'ivoputzer-metrics-collector/1.0 (+https://github.com/ivoputzer/ivoputzer)',
   endpoints: {
     githubGraphql: 'https://api.github.com/graphql',
+    githubApi: 'https://api.github.com',
     npmSearch: 'https://registry.npmjs.org/-/v1/search',
     npmRegistry: 'https://registry.npmjs.org',
     npmDownloads: 'https://api.npmjs.org/downloads/point/last-year',
@@ -16,7 +19,20 @@ export const config = {
     schemaVersion: 1,
     style: 'flat-square',
     labelColor: '24292f',
+    latestArticle: {
+      file: 'latest-article.json',
+      label: 'latest post',
+      namedLogo: 'rss',
+      color: 'f26522'
+    },
     badges: {
+      yearsShipping: {
+        file: 'years-shipping.json',
+        label: 'in production',
+        namedLogo: 'git',
+        color: '2ea44f',
+        format: 'years'
+      },
       contributions: {
         file: 'contributions.json',
         label: 'contributions (1y)',
@@ -35,11 +51,37 @@ export const config = {
         namedLogo: 'github',
         color: '8957e5'
       },
+      upstreamRepos: {
+        file: 'upstream-repos.json',
+        label: 'upstream repos',
+        namedLogo: 'github',
+        color: '8957e5'
+      },
+      upstreamReviews: {
+        file: 'upstream-reviews.json',
+        label: 'upstream reviews',
+        namedLogo: 'github',
+        color: '8957e5'
+      },
       stars: {
         file: 'stars.json',
         label: 'stars',
         namedLogo: 'github',
         color: 'e3b341'
+      },
+      ciGreenRate: {
+        file: 'pipeline-health.json',
+        label: 'pipeline health',
+        namedLogo: 'githubactions',
+        color: '2ea44f',
+        format: 'percent'
+      },
+      medianCiSeconds: {
+        file: 'median-ci.json',
+        label: 'median CI',
+        namedLogo: 'githubactions',
+        color: '2088ff',
+        format: 'duration'
       },
       npmPackages: {
         file: 'npm-packages.json',

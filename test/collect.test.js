@@ -4,6 +4,7 @@ import { config } from '../src/config.js'
 import {
   encodePackageName,
   resolveDependencyName,
+  computeMedian,
   parseBlogMetrics,
   collectGitHubMetrics,
   collectNpmMetrics,
@@ -29,13 +30,17 @@ function textResponse (body, status = 200, statusText = 'OK') {
 }
 
 describe('collect helpers', () => {
-  it('encodes scoped and unscoped npm package names and resolves npm: aliases', () => {
+  it('encodes scoped and unscoped npm package names, resolves npm: aliases, and computes medians', () => {
     equal(encodePackageName('@codin-gg/ctx'), '@codin-gg%2Fctx')
     equal(encodePackageName('plain-pkg'), 'plain-pkg')
     equal(resolveDependencyName('ws', '^8.18.0'), 'ws')
     equal(resolveDependencyName('wrap-ansi-cjs', 'npm:wrap-ansi@^7.0.0'), 'wrap-ansi')
     equal(resolveDependencyName('ctx-alias', 'npm:@codin-gg/ctx@^0.2.0'), '@codin-gg/ctx')
     equal(resolveDependencyName('bare-alias', 'npm:bare-pkg'), 'bare-pkg')
+
+    equal(computeMedian([]), 0)
+    equal(computeMedian([45, 15, 30]), 30)
+    equal(computeMedian([10, 21, 30, 41]), 26)
   })
 
   it('parses article count and latest article from llms.txt markdown', () => {
@@ -102,109 +107,274 @@ describe('collectGitHubMetrics', () => {
     )
   })
 
-  it('queries 1y contributions, all-time contributions, merged upstream PRs, and paginated stars', async () => {
+  it('queries contributions, tenure, upstream PRs/repos/reviews, paginated stars, and 30d CI health', async () => {
     process.env.GITHUB_TOKEN = 'env-token'
+    const fixedNow = new Date('2026-12-13T03:17:00.000Z')
     const calls = []
 
     const fetchMock = async (url, init) => {
       calls.push({ url, init })
-      const body = JSON.parse(init.body)
 
-      if (body.query.includes('UserMetrics')) {
-        equal(body.variables.login, 'ivoputzer')
-        equal(
-          body.variables.prQuery,
-          'author:ivoputzer is:pr is:merged -user:ivoputzer -org:codin-gg'
-        )
-        return jsonResponse({
-          data: {
-            user: {
-              contributionsCollection: {
-                contributionYears: [2026, 2025, 2024],
-                contributionCalendar: { totalContributions: 1215 }
-              }
-            },
-            upstreamPrs: { issueCount: 37 }
-          }
-        })
-      }
+      if (url === 'https://api.github.com/graphql') {
+        const body = JSON.parse(init.body)
 
-      if (body.query.includes('YearlyContributions')) {
-        return jsonResponse({
-          data: {
-            user: {
-              y2026: { contributionCalendar: { totalContributions: 1215 } },
-              y2025: { contributionCalendar: { totalContributions: 1605 } },
-              y2024: {}
+        if (body.query.includes('UserMetrics')) {
+          equal(body.variables.login, 'ivoputzer')
+          equal(
+            body.variables.reviewQuery,
+            'is:pr reviewed-by:ivoputzer -user:ivoputzer -org:codin-gg'
+          )
+          return jsonResponse({
+            data: {
+              user: {
+                createdAt: '2013-04-10T00:00:00Z',
+                contributionsCollection: {
+                  contributionYears: [2026, 2025, 2024],
+                  contributionCalendar: { totalContributions: 1215 }
+                }
+              },
+              upstreamReviews: { issueCount: 64 }
             }
-          }
-        })
-      }
+          })
+        }
 
-      if (body.variables.login === 'ivoputzer' && body.variables.cursor === null) {
-        return jsonResponse({
-          data: {
-            repositoryOwner: {
-              repositories: {
-                pageInfo: { hasNextPage: true, endCursor: 'cursor-1' },
-                nodes: [
-                  { isFork: false, isPrivate: false, stargazerCount: 100 },
-                  { isFork: true, isPrivate: false, stargazerCount: 999 },
-                  { isFork: false, isPrivate: true, stargazerCount: 888 }
-                ]
+        if (body.query.includes('YearlyContributions')) {
+          return jsonResponse({
+            data: {
+              user: {
+                y2026: { contributionCalendar: { totalContributions: 1215 } },
+                y2025: { contributionCalendar: { totalContributions: 1605 } },
+                y2024: {}
               }
             }
-          }
-        })
-      }
+          })
+        }
 
-      if (body.variables.login === 'ivoputzer' && body.variables.cursor === 'cursor-1') {
-        return jsonResponse({
-          data: {
-            repositoryOwner: {
-              repositories: {
+        if (body.query.includes('UpstreamPullRequests')) {
+          equal(
+            body.variables.prQuery,
+            'author:ivoputzer is:pr is:merged -user:ivoputzer -org:codin-gg'
+          )
+          if (body.variables.cursor === null) {
+            return jsonResponse({
+              data: {
+                search: {
+                  issueCount: 37,
+                  pageInfo: { hasNextPage: true, endCursor: 'pr-cursor-1' },
+                  nodes: [
+                    { repository: { nameWithOwner: 'nodejs/node' } },
+                    { repository: { nameWithOwner: 'artilleryio/artillery' } },
+                    {}
+                  ]
+                }
+              }
+            })
+          }
+          return jsonResponse({
+            data: {
+              search: {
+                issueCount: 37,
                 pageInfo: { hasNextPage: false, endCursor: null },
                 nodes: [
-                  { isFork: false, isPrivate: false, stargazerCount: 50 }
+                  { repository: { nameWithOwner: 'nodejs/node' } },
+                  { repository: { nameWithOwner: 'fastify/fastify' } }
                 ]
               }
             }
-          }
-        })
+          })
+        }
+
+        if (body.variables.login === 'ivoputzer' && body.variables.cursor === null) {
+          return jsonResponse({
+            data: {
+              repositoryOwner: {
+                repositories: {
+                  pageInfo: { hasNextPage: true, endCursor: 'cursor-1' },
+                  nodes: [
+                    {
+                      nameWithOwner: 'ivoputzer/wss',
+                      isFork: false,
+                      isPrivate: false,
+                      isArchived: false,
+                      stargazerCount: 100,
+                      defaultBranchRef: { name: 'main' }
+                    },
+                    { isFork: true, isPrivate: false, stargazerCount: 999 },
+                    { isFork: false, isPrivate: true, stargazerCount: 888 }
+                  ]
+                }
+              }
+            }
+          })
+        }
+
+        if (body.variables.login === 'ivoputzer' && body.variables.cursor === 'cursor-1') {
+          return jsonResponse({
+            data: {
+              repositoryOwner: {
+                repositories: {
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                  nodes: [
+                    {
+                      nameWithOwner: 'ivoputzer/archived-repo',
+                      isFork: false,
+                      isPrivate: false,
+                      isArchived: true,
+                      stargazerCount: 50,
+                      defaultBranchRef: { name: 'main' }
+                    }
+                  ]
+                }
+              }
+            }
+          })
+        }
+
+        if (body.variables.login === 'codin-gg') {
+          return jsonResponse({
+            data: {
+              repositoryOwner: {
+                repositories: {
+                  pageInfo: {},
+                  nodes: [
+                    {
+                      nameWithOwner: 'codin-gg/ctx',
+                      isFork: false,
+                      isPrivate: false,
+                      isArchived: false,
+                      stargazerCount: 75,
+                      defaultBranchRef: { name: 'main' }
+                    },
+                    {
+                      nameWithOwner: 'codin-gg/disabled-actions',
+                      isFork: false,
+                      isPrivate: false,
+                      isArchived: false,
+                      stargazerCount: 0,
+                      defaultBranchRef: { name: 'main' }
+                    }
+                  ]
+                }
+              }
+            }
+          })
+        }
       }
 
-      if (body.variables.login === 'codin-gg') {
+      if (url === 'https://api.github.com/repos/ivoputzer/wss/actions/runs?branch=main&status=completed&created=%3E%3D2026-11-13&per_page=100') {
         return jsonResponse({
-          data: {
-            repositoryOwner: {
-              repositories: {
-                pageInfo: {},
-                nodes: [
-                  { isFork: false, isPrivate: false, stargazerCount: 75 }
-                ]
-              }
+          workflow_runs: [
+            {
+              conclusion: 'success',
+              run_started_at: '2026-12-10T10:00:00Z',
+              updated_at: '2026-12-10T10:00:30Z'
+            },
+            {
+              conclusion: 'success',
+              created_at: '2026-12-11T10:00:00Z',
+              updated_at: '2026-12-11T10:00:34Z'
+            },
+            {
+              conclusion: 'cancelled',
+              run_started_at: '2026-12-11T11:00:00Z',
+              updated_at: '2026-12-11T11:05:00Z'
+            },
+            {
+              run_started_at: '2026-12-11T12:00:00Z',
+              updated_at: '2026-12-11T12:05:00Z'
             }
-          }
+          ]
         })
       }
 
-      throw new Error('Unexpected GraphQL call')
+      if (url === 'https://api.github.com/repos/codin-gg/ctx/actions/runs?branch=main&status=completed&created=%3E%3D2026-11-13&per_page=100') {
+        return jsonResponse({
+          workflow_runs: [
+            {
+              conclusion: 'failure',
+              run_started_at: '2026-12-12T10:00:00Z',
+              updated_at: '2026-12-12T10:01:00Z'
+            },
+            {
+              conclusion: 'success',
+              run_started_at: 'invalid-date',
+              updated_at: '2026-12-12T10:01:00Z'
+            }
+          ]
+        })
+      }
+
+      if (url === 'https://api.github.com/repos/codin-gg/disabled-actions/actions/runs?branch=main&status=completed&created=%3E%3D2026-11-13&per_page=100') {
+        return jsonResponse({ message: 'Forbidden' }, 403, 'Forbidden')
+      }
+
+      throw new Error(`Unexpected GitHub call: ${url}`)
     }
 
-    const result = await collectGitHubMetrics(config, { fetchImpl: fetchMock })
+    const result = await collectGitHubMetrics(config, { fetchImpl: fetchMock, now: fixedNow })
     deepEqual(result, {
+      yearsShipping: 14,
       contributions: 1215,
       totalContributions: 2820,
       upstreamPrs: 37,
-      stars: 225
+      upstreamRepos: 3,
+      upstreamReviews: 64,
+      stars: 225,
+      ciGreenRate: 75,
+      medianCiSeconds: 34
     })
-    equal(calls.length, 5)
     equal(calls[0].init.headers.Authorization, 'Bearer env-token')
     equal(calls[0].init.headers['User-Agent'], config.userAgent)
     ok(calls[0].init.signal instanceof AbortSignal)
   })
 
-  it('handles GraphQL errors, missing user, missing owner, and HTTP failures', async () => {
+  it('handles empty CI runs, missing careerStartYear/ciWindowDays, and GraphQL/HTTP errors', async () => {
+    const minimalConfig = {
+      ...config,
+      careerStartYear: undefined,
+      ciWindowDays: undefined
+    }
+
+    const emptyCiResult = await collectGitHubMetrics(minimalConfig, {
+      token: 'tok',
+      now: new Date('2026-12-13T00:00:00Z'),
+      fetchImpl: async (url, init) => {
+        if (url === 'https://api.github.com/graphql') {
+          const body = JSON.parse(init.body)
+          if (body.query.includes('UserMetrics')) {
+            return jsonResponse({
+              data: {
+                user: {
+                  contributionsCollection: { contributionCalendar: { totalContributions: 10 } }
+                },
+                upstreamReviews: { issueCount: 0 }
+              }
+            })
+          }
+          if (body.query.includes('UpstreamPullRequests')) {
+            return jsonResponse({
+              data: { search: { issueCount: 0, pageInfo: {} } }
+            })
+          }
+          return jsonResponse({
+            data: {
+              repositoryOwner: {
+                repositories: {
+                  pageInfo: { hasNextPage: false },
+                  nodes: [{ nameWithOwner: 'ivoputzer/empty', isFork: false, isPrivate: false, stargazerCount: 0, defaultBranchRef: { name: 'main' } }]
+                }
+              }
+            }
+          })
+        }
+        return jsonResponse({})
+      }
+    })
+
+    equal(emptyCiResult.yearsShipping, 0)
+    equal(emptyCiResult.ciGreenRate, 0)
+    equal(emptyCiResult.medianCiSeconds, 0)
+
     await rejects(
       () => collectGitHubMetrics(config, {
         token: 'tok',
@@ -227,7 +397,10 @@ describe('collectGitHubMetrics', () => {
         fetchImpl: async (_url, init) => {
           const body = JSON.parse(init.body)
           if (body.query.includes('UserMetrics')) {
-            return jsonResponse({ data: { user: null, upstreamPrs: { issueCount: 0 } } })
+            return jsonResponse({ data: { user: null, upstreamReviews: { issueCount: 0 } } })
+          }
+          if (body.query.includes('UpstreamPullRequests')) {
+            return jsonResponse({ data: { search: { issueCount: 0, pageInfo: {} } } })
           }
           return jsonResponse({
             data: { repositoryOwner: { repositories: { pageInfo: { hasNextPage: false } } } }
@@ -246,9 +419,12 @@ describe('collectGitHubMetrics', () => {
             return jsonResponse({
               data: {
                 user: { contributionsCollection: { contributionCalendar: { totalContributions: 1 } } },
-                upstreamPrs: { issueCount: 0 }
+                upstreamReviews: { issueCount: 0 }
               }
             })
+          }
+          if (body.query.includes('UpstreamPullRequests')) {
+            return jsonResponse({ data: { search: { issueCount: 0, pageInfo: {} } } })
           }
           return jsonResponse({ data: { repositoryOwner: null } })
         }
@@ -499,8 +675,22 @@ describe('collectBlogMetrics and collectMetrics', () => {
         if (body.query.includes('UserMetrics')) {
           return jsonResponse({
             data: {
-              user: { contributionsCollection: { contributionCalendar: { totalContributions: 980 } } },
-              upstreamPrs: { issueCount: 19 }
+              user: {
+                createdAt: '2013-01-01T00:00:00Z',
+                contributionsCollection: { contributionCalendar: { totalContributions: 980 } }
+              },
+              upstreamReviews: { issueCount: 12 }
+            }
+          })
+        }
+        if (body.query.includes('UpstreamPullRequests')) {
+          return jsonResponse({
+            data: {
+              search: {
+                issueCount: 19,
+                pageInfo: { hasNextPage: false, endCursor: null },
+                nodes: [{ repository: { nameWithOwner: 'nodejs/node' } }]
+              }
             }
           })
         }
@@ -539,12 +729,17 @@ describe('collectBlogMetrics and collectMetrics', () => {
     }
 
     try {
-      const metrics = await collectMetrics()
+      const metrics = await collectMetrics({ now: new Date('2026-12-13T00:00:00Z') })
       deepEqual(metrics, {
+        yearsShipping: 14,
         contributions: 980,
         totalContributions: 980,
         upstreamPrs: 19,
+        upstreamRepos: 1,
+        upstreamReviews: 12,
         stars: 120,
+        ciGreenRate: 0,
+        medianCiSeconds: 0,
         npmPackages: 1,
         activePackages: 1,
         npmDownloads: 1500,

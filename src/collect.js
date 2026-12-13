@@ -1,8 +1,9 @@
 import { config as defaultConfig } from './config.js'
 
 const USER_SUMMARY_QUERY = `
-  query UserMetrics($login: String!, $prQuery: String!) {
+  query UserMetrics($login: String!, $reviewQuery: String!) {
     user(login: $login) {
+      createdAt
       contributionsCollection {
         contributionYears
         contributionCalendar {
@@ -10,8 +11,27 @@ const USER_SUMMARY_QUERY = `
         }
       }
     }
-    upstreamPrs: search(query: $prQuery, type: ISSUE) {
+    upstreamReviews: search(query: $reviewQuery, type: ISSUE) {
       issueCount
+    }
+  }
+`
+
+const UPSTREAM_PRS_QUERY = `
+  query UpstreamPullRequests($prQuery: String!, $cursor: String) {
+    search(query: $prQuery, type: ISSUE, first: 100, after: $cursor) {
+      issueCount
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes {
+        ... on PullRequest {
+          repository {
+            nameWithOwner
+          }
+        }
+      }
     }
   }
 `
@@ -31,9 +51,14 @@ const OWNER_REPOS_QUERY = `
           endCursor
         }
         nodes {
+          nameWithOwner
           isFork
           isPrivate
+          isArchived
           stargazerCount
+          defaultBranchRef {
+            name
+          }
         }
       }
     }
@@ -41,6 +66,7 @@ const OWNER_REPOS_QUERY = `
 `
 
 const BLOG_ENTRY_RE = /^- \[(.+?)\]\((https?:\/\/[^\s)]+\/blog\/\d{4}\/[^\s)]+)\)(?: \((\d{4}-\d{2}-\d{2})\))?/gm
+const IGNORED_CI_CONCLUSIONS = new Set(['cancelled', 'skipped', 'neutral'])
 
 export function encodePackageName (name) {
   return encodeURIComponent(name).replace(/^%40/, '@')
@@ -53,6 +79,18 @@ export function resolveDependencyName (name, spec) {
     return atIndex === -1 ? aliased : aliased.slice(0, atIndex)
   }
   return name
+}
+
+export function computeMedian (values) {
+  if (values.length === 0) {
+    return 0
+  }
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  if (sorted.length % 2 === 1) {
+    return sorted[mid]
+  }
+  return Math.round((sorted[mid - 1] + sorted[mid]) / 2)
 }
 
 function extractDependencyNames (manifest) {
@@ -121,19 +159,16 @@ async function request (url, {
 
 export async function collectGitHubMetrics (cfg = defaultConfig, {
   fetchImpl = globalThis.fetch,
-  token = process.env.GH_STATS_TOKEN || process.env.GITHUB_TOKEN
+  token = process.env.GH_STATS_TOKEN || process.env.GITHUB_TOKEN,
+  now = new Date()
 } = {}) {
   if (!token) {
     throw new Error('Missing GitHub token: set GH_STATS_TOKEN or GITHUB_TOKEN')
   }
 
-  const prQuery = [
-    `author:${cfg.username}`,
-    'is:pr',
-    'is:merged',
-    `-user:${cfg.username}`,
-    ...cfg.orgs.map((org) => `-org:${org}`)
-  ].join(' ')
+  const scopeExclusions = [`-user:${cfg.username}`, ...cfg.orgs.map((org) => `-org:${org}`)]
+  const prQuery = [`author:${cfg.username}`, 'is:pr', 'is:merged', ...scopeExclusions].join(' ')
+  const reviewQuery = ['is:pr', `reviewed-by:${cfg.username}`, ...scopeExclusions].join(' ')
 
   async function graphql (query, variables) {
     const response = await request(cfg.endpoints.githubGraphql, {
@@ -157,19 +192,26 @@ export async function collectGitHubMetrics (cfg = defaultConfig, {
     return payload.data
   }
 
-  async function collectUserContributionsAndPrs () {
-    const summaryData = await graphql(USER_SUMMARY_QUERY, { login: cfg.username, prQuery })
+  async function collectUserSummary () {
+    const summaryData = await graphql(USER_SUMMARY_QUERY, { login: cfg.username, reviewQuery })
     if (!summaryData?.user) {
       throw new Error(`GitHub user not found: ${cfg.username}`)
     }
 
+    const currentYear = now.getUTCFullYear()
+    const createdYear = summaryData.user.createdAt
+      ? new Date(summaryData.user.createdAt).getUTCFullYear()
+      : currentYear
+    const startYear = Math.min(cfg.careerStartYear ?? createdYear, createdYear)
+    const yearsShipping = Math.max(0, currentYear - startYear)
+
     const collection = summaryData.user.contributionsCollection
     const contributions = collection.contributionCalendar.totalContributions
-    const upstreamPrs = summaryData.upstreamPrs.issueCount
+    const upstreamReviews = summaryData.upstreamReviews.issueCount
     const years = (collection.contributionYears ?? []).filter((year) => Number.isInteger(year))
 
     if (years.length === 0) {
-      return { contributions, totalContributions: contributions, upstreamPrs }
+      return { yearsShipping, contributions, totalContributions: contributions, upstreamReviews }
     }
 
     const yearlyData = await graphql(buildYearlyContributionsQuery(years), { login: cfg.username })
@@ -178,11 +220,40 @@ export async function collectGitHubMetrics (cfg = defaultConfig, {
       0
     )
 
-    return { contributions, totalContributions, upstreamPrs }
+    return { yearsShipping, contributions, totalContributions, upstreamReviews }
   }
 
-  async function collectOwnerStars (owner) {
+  async function collectUpstreamPrsAndRepos () {
+    const repos = new Set()
+    let upstreamPrs = 0
+    let cursor = null
+    let hasNextPage = true
+    let isFirstPage = true
+
+    while (hasNextPage) {
+      const data = await graphql(UPSTREAM_PRS_QUERY, { prQuery, cursor })
+      const search = data.search
+      if (isFirstPage) {
+        upstreamPrs = search.issueCount
+        isFirstPage = false
+      }
+
+      for (const node of search.nodes ?? []) {
+        if (node?.repository?.nameWithOwner) {
+          repos.add(node.repository.nameWithOwner)
+        }
+      }
+
+      hasNextPage = Boolean(search.pageInfo?.hasNextPage && search.pageInfo?.endCursor)
+      cursor = search.pageInfo?.endCursor ?? null
+    }
+
+    return { upstreamPrs, upstreamRepos: repos.size }
+  }
+
+  async function collectOwnerRepos (owner) {
     let stars = 0
+    const ciRepos = []
     let cursor = null
     let hasNextPage = true
 
@@ -197,6 +268,12 @@ export async function collectGitHubMetrics (cfg = defaultConfig, {
       for (const repo of nodes) {
         if (!repo.isFork && !repo.isPrivate) {
           stars += repo.stargazerCount
+          if (!repo.isArchived && repo.nameWithOwner && repo.defaultBranchRef?.name) {
+            ciRepos.push({
+              nameWithOwner: repo.nameWithOwner,
+              branch: repo.defaultBranchRef.name
+            })
+          }
         }
       }
 
@@ -204,18 +281,82 @@ export async function collectGitHubMetrics (cfg = defaultConfig, {
       cursor = pageInfo?.endCursor ?? null
     }
 
-    return stars
+    return { stars, ciRepos }
+  }
+
+  async function collectCiMetrics (ciRepos) {
+    const windowDays = cfg.ciWindowDays ?? 30
+    const sinceDate = new Date(now.getTime() - windowDays * 86_400_000).toISOString().slice(0, 10)
+
+    const runLists = await Promise.all(ciRepos.map(async ({ nameWithOwner, branch }) => {
+      const url = `${cfg.endpoints.githubApi}/repos/${nameWithOwner}/actions/runs?branch=${encodeURIComponent(branch)}&status=completed&created=%3E%3D${sinceDate}&per_page=100`
+      const res = await request(url, {
+        fetchImpl,
+        timeoutMs: cfg.requestTimeoutMs,
+        userAgent: cfg.userAgent,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json'
+        },
+        allowStatuses: [403, 404]
+      })
+
+      if (res.status === 403 || res.status === 404) {
+        return []
+      }
+
+      const data = await res.json()
+      return data.workflow_runs ?? []
+    }))
+
+    let verdictRuns = 0
+    let greenRuns = 0
+    const durations = []
+
+    for (const runs of runLists) {
+      for (const run of runs) {
+        if (!run.conclusion || IGNORED_CI_CONCLUSIONS.has(run.conclusion)) {
+          continue
+        }
+
+        verdictRuns += 1
+        if (run.conclusion === 'success') {
+          greenRuns += 1
+        }
+
+        const startedMs = Date.parse(run.run_started_at ?? run.created_at)
+        const updatedMs = Date.parse(run.updated_at)
+        if (Number.isFinite(startedMs) && Number.isFinite(updatedMs) && updatedMs >= startedMs) {
+          durations.push(Math.round((updatedMs - startedMs) / 1_000))
+        }
+      }
+    }
+
+    const ciGreenRate = verdictRuns === 0
+      ? 0
+      : Math.round((greenRuns / verdictRuns) * 1_000) / 10
+    const medianCiSeconds = computeMedian(durations)
+
+    return { ciGreenRate, medianCiSeconds }
   }
 
   const owners = [...new Set([cfg.username, ...cfg.orgs])]
-  const [userStats, ...ownerStars] = await Promise.all([
-    collectUserContributionsAndPrs(),
-    ...owners.map((owner) => collectOwnerStars(owner))
+  const [userStats, upstreamStats, ...ownerResults] = await Promise.all([
+    collectUserSummary(),
+    collectUpstreamPrsAndRepos(),
+    ...owners.map((owner) => collectOwnerRepos(owner))
   ])
 
-  const stars = ownerStars.reduce((sum, count) => sum + count, 0)
+  const stars = ownerResults.reduce((sum, item) => sum + item.stars, 0)
+  const ciRepos = ownerResults.flatMap((item) => item.ciRepos)
+  const ciStats = await collectCiMetrics(ciRepos)
 
-  return { ...userStats, stars }
+  return {
+    ...userStats,
+    ...upstreamStats,
+    stars,
+    ...ciStats
+  }
 }
 
 export async function collectNpmMetrics (cfg = defaultConfig, {
@@ -420,9 +561,10 @@ export async function collectMetrics (options = {}) {
   const cfg = options.config ?? defaultConfig
   const fetchImpl = options.fetchImpl ?? globalThis.fetch
   const token = options.token
+  const now = options.now ?? new Date()
 
   const [github, npm, stackoverflow, blog] = await Promise.all([
-    collectGitHubMetrics(cfg, { fetchImpl, token }),
+    collectGitHubMetrics(cfg, { fetchImpl, token, now }),
     collectNpmMetrics(cfg, { fetchImpl }),
     collectStackOverflowMetrics(cfg, { fetchImpl }),
     collectBlogMetrics(cfg, { fetchImpl })

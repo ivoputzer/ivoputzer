@@ -51,3 +51,49 @@ export function formatBytes (bytes) {
 export function formatRatio (count, total) {
   return `${formatCompact(count)}/${formatCompact(total)}`
 }
+
+export function formatPercent (rate) {
+  if (typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0 || rate > 100) {
+    throw new TypeError(`Expected a percentage between 0 and 100, received ${String(rate)}`)
+  }
+
+  const fixed = rate.toFixed(1)
+  return `${fixed.endsWith('.0') ? fixed.slice(0, -2) : fixed}%`
+}
+
+export function formatDuration (seconds) {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) {
+    throw new TypeError(`Expected non-negative finite seconds, received ${String(seconds)}`)
+  }
+
+  const total = Math.round(seconds)
+
+  if (total < 60) {
+    return `${total}s`
+  }
+
+  if (total < 3_600) {
+    const mins = Math.floor(total / 60)
+    const secs = total % 60
+    return secs === 0 ? `${mins}m` : `${mins}m ${secs}s`
+  }
+
+  const hours = Math.floor(total / 3_600)
+  const mins = Math.floor((total % 3_600) / 60)
+  return mins === 0 ? `${hours}h` : `${hours}h ${mins}m`
+}
+
+export function formatYears (years) {
+  if (typeof years !== 'number' || !Number.isFinite(years) || years < 0) {
+    throw new TypeError(`Expected non-negative finite years, received ${String(years)}`)
+  }
+
+  const rounded = Math.round(years)
+  if (rounded === 0) {
+    return '0 yrs'
+  }
+  if (rounded === 1) {
+    return '1 yr'
+  }
+  return `${rounded}+ yrs`
+}

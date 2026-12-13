@@ -1,6 +1,13 @@
 import { describe, it } from 'node:test'
 import { equal, throws } from 'node:assert/strict'
-import { formatBytes, formatCompact, formatRatio } from '../src/format.js'
+import {
+  formatBytes,
+  formatCompact,
+  formatDuration,
+  formatPercent,
+  formatRatio,
+  formatYears
+} from '../src/format.js'
 
 describe('formatCompact', () => {
   it('formats exact integers below 1000', () => {
@@ -37,7 +44,7 @@ describe('formatCompact', () => {
   })
 })
 
-describe('formatBytes and formatRatio', () => {
+describe('formatBytes, formatRatio, formatPercent, formatDuration, and formatYears', () => {
   it('formats byte counts across B, kB, MB, and GB', () => {
     equal(formatBytes(0), '0 B')
     equal(formatBytes(512), '512 B')
@@ -47,9 +54,7 @@ describe('formatBytes and formatRatio', () => {
     equal(formatBytes(1_250_000), '1.3 MB')
     equal(formatBytes(999_950_000), '1 GB')
     equal(formatBytes(2_450_000_000), '2.5 GB')
-  })
 
-  it('throws TypeError for negative or non-finite byte values', () => {
     for (const invalid of [-1, Number.NaN, Number.POSITIVE_INFINITY, '1024', null]) {
       throws(() => formatBytes(invalid), TypeError)
     }
@@ -60,5 +65,38 @@ describe('formatBytes and formatRatio', () => {
     equal(formatRatio(12, 12), '12/12')
     equal(formatRatio(76, 80), '76/80')
     equal(formatRatio(1_200, 1_500), '1.2k/1.5k')
+  })
+
+  it('formats percentages between 0 and 100', () => {
+    equal(formatPercent(0), '0%')
+    equal(formatPercent(100), '100%')
+    equal(formatPercent(99.44), '99.4%')
+
+    for (const invalid of [-0.1, 100.1, Number.NaN, '99']) {
+      throws(() => formatPercent(invalid), TypeError)
+    }
+  })
+
+  it('formats durations across seconds, minutes, and hours', () => {
+    equal(formatDuration(0), '0s')
+    equal(formatDuration(34), '34s')
+    equal(formatDuration(120), '2m')
+    equal(formatDuration(95), '1m 35s')
+    equal(formatDuration(3_600), '1h')
+    equal(formatDuration(5_400), '1h 30m')
+
+    for (const invalid of [-1, Number.NaN, Number.POSITIVE_INFINITY, '34']) {
+      throws(() => formatDuration(invalid), TypeError)
+    }
+  })
+
+  it('formats years shipping tenure', () => {
+    equal(formatYears(0), '0 yrs')
+    equal(formatYears(1), '1 yr')
+    equal(formatYears(14), '14+ yrs')
+
+    for (const invalid of [-1, Number.NaN, '14']) {
+      throws(() => formatYears(invalid), TypeError)
+    }
   })
 })
