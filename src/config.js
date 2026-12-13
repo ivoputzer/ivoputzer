@@ -1,15 +1,6 @@
 export const config = {
   username: 'ivoputzer',
   orgs: ['codin-gg'],
-  feedUrls: [
-    'https://ivoputzer.github.io/feed.xml',
-    'https://ivoputzer.github.io/rss.xml'
-  ],
-  articleCountUrls: [
-    'https://ivoputzer.github.io/sitemap.xml',
-    'https://ivoputzer.github.io/llms.txt'
-  ],
-  articleUrlPattern: /\/blog\/\d{4}\//,
   runtimeDepsIgnoreList: [],
   requestTimeoutMs: 15_000,
   userAgent: 'ivoputzer-metrics-collector/1.0 (+https://github.com/ivoputzer/ivoputzer)',
@@ -18,7 +9,8 @@ export const config = {
     npmSearch: 'https://registry.npmjs.org/-/v1/search',
     npmRegistry: 'https://registry.npmjs.org',
     npmDownloads: 'https://api.npmjs.org/downloads/point/last-year',
-    stackOverflowUsers: 'https://api.stackexchange.com/2.3/users'
+    stackOverflowUsers: 'https://api.stackexchange.com/2.3/users',
+    llmsTxt: 'https://ivoputzer.github.io/llms.txt'
   },
   shields: {
     schemaVersion: 1,

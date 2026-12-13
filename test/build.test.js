@@ -168,11 +168,8 @@ describe('buildArtifacts and writeArtifacts', () => {
       if (url.startsWith('https://api.stackexchange.com/2.3/users')) {
         return new Response(JSON.stringify({ items: [{ display_name: 'ivoputzer', reputation: 900 }] }), { status: 200 })
       }
-      if (url === 'https://ivoputzer.github.io/feed.xml') {
-        return new Response('<feed></feed>', { status: 200 })
-      }
-      if (url === 'https://ivoputzer.github.io/sitemap.xml') {
-        return new Response('<urlset><url><loc>https://ivoputzer.github.io/blog/2026/a/</loc></url></urlset>', { status: 200 })
+      if (url === 'https://ivoputzer.github.io/llms.txt') {
+        return new Response('- [Post A](https://ivoputzer.github.io/blog/2026/a/) (2026-12-01): Summary.', { status: 200 })
       }
       throw new Error(`Unexpected URL: ${url}`)
     }

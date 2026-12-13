@@ -3,9 +3,7 @@ import { deepEqual, equal, ok, rejects } from 'node:assert/strict'
 import { config } from '../src/config.js'
 import {
   encodePackageName,
-  countFeedEntries,
-  countArticlesFromIndex,
-  parseLatestArticle,
+  parseBlogMetrics,
   collectGitHubMetrics,
   collectNpmMetrics,
   collectStackOverflowMetrics,
@@ -35,101 +33,44 @@ describe('collect helpers', () => {
     equal(encodePackageName('plain-pkg'), 'plain-pkg')
   })
 
-  it('counts Atom <entry> and RSS <item> elements without false positives', () => {
-    const atom = '<feed><entry><title>A</title></entry><entry xml:lang="en"><title>B</title></entry></feed>'
-    const rss = '<rss><channel><items>ignored</items><item><title>1</title></item><item rdf:about="x"><title>2</title></item></channel></rss>'
-    equal(countFeedEntries(atom), 2)
-    equal(countFeedEntries(rss), 2)
-    equal(countFeedEntries('<feed></feed>'), 0)
-  })
-
-  it('counts blog articles from pretty-printed sitemap, minified sitemap, and llms.txt', () => {
-    const prettySitemap = [
-      '<?xml version="1.0" encoding="UTF-8"?>',
-      '<urlset>',
-      '  <url><loc>https://ivoputzer.github.io/</loc></url>',
-      '  <url><loc>https://ivoputzer.github.io/blog/2025/first-post/</loc></url>',
-      '  <url><loc>https://ivoputzer.github.io/blog/2026/second-post/</loc></url>',
-      '</urlset>'
-    ].join('\n')
-    const minifiedSitemap = '<urlset><url><loc>https://ivoputzer.github.io/</loc></url><url><loc>https://ivoputzer.github.io/blog/2024/a/</loc></url><url><loc>https://ivoputzer.github.io/blog/2026/b/</loc></url><url><loc>https://ivoputzer.github.io/blog/2026/c/</loc></url></urlset>'
+  it('parses article count and latest article from llms.txt markdown', () => {
     const llmsTxt = [
-      '# Ivo Putzer',
-      '- [First](https://ivoputzer.github.io/blog/2025/first-post/)',
-      '- [Second](https://ivoputzer.github.io/blog/2026/second-post/)',
-      '- [About](https://ivoputzer.github.io/about/)'
+      '# @ivoputzer (Ivo von Putzer)',
+      '',
+      '## Pages',
+      '- [Whoami](https://ivoputzer.github.io/whoami/): Bio.',
+      '',
+      '## Blog',
+      '- [I Lost My Domain, Reclaimed My Archive, and Moved Back to GitHub Pages](https://ivoputzer.github.io/blog/2026/i-lost-my-domain-reclaimed-my-archive-and-moved-back-to-gh-pages/) (2026-12-01): Summary.',
+      '- [TIL: Using [Symbol.dispose] in Node](https://ivoputzer.github.io/blog/2026/symbol-dispose/): No date suffix.',
+      '',
+      '## Work',
+      '- [yieldx](https://ivoputzer.github.io/work/yieldx/) (Open Source): Runner.'
     ].join('\n')
 
-    equal(countArticlesFromIndex(prettySitemap), 2)
-    equal(countArticlesFromIndex(minifiedSitemap), 3)
-    equal(countArticlesFromIndex(llmsTxt), 2)
-  })
-
-  it('parses latest article from Atom and RSS feeds', () => {
-    const atom = `
-      <feed>
-        <link rel="self" href="https://ivoputzer.github.io/feed.xml" />
-        <entry>
-          <title>Zero &amp; Minimal &quot;Primitives&quot; &lt;2026&gt; &#39;Now&#39; &apos;Here&apos;</title>
-          <link rel="self" href="https://ivoputzer.github.io/feed.xml" />
-          <link rel="alternate" href="https://ivoputzer.github.io/blog/2026/primitives/" />
-          <published>2026-11-10T00:00:00Z</published>
-        </entry>
-      </feed>
-    `
-    deepEqual(parseLatestArticle(atom), {
-      title: 'Zero & Minimal "Primitives" <2026> \'Now\' \'Here\'',
-      url: 'https://ivoputzer.github.io/blog/2026/primitives/',
-      publishedAt: '2026-11-10T00:00:00Z'
+    deepEqual(parseBlogMetrics(llmsTxt), {
+      articles: 2,
+      latestArticle: {
+        title: 'I Lost My Domain, Reclaimed My Archive, and Moved Back to GitHub Pages',
+        url: 'https://ivoputzer.github.io/blog/2026/i-lost-my-domain-reclaimed-my-archive-and-moved-back-to-gh-pages/',
+        publishedAt: '2026-12-01'
+      }
     })
 
-    const atomNoRel = `
-      <feed>
-        <entry>
-          <title>Plain Link</title>
-          <link href="https://ivoputzer.github.io/blog/2026/plain/" />
-          <updated>2026-12-01T00:00:00Z</updated>
-        </entry>
-      </feed>
-    `
-    deepEqual(parseLatestArticle(atomNoRel), {
-      title: 'Plain Link',
-      url: 'https://ivoputzer.github.io/blog/2026/plain/',
-      publishedAt: '2026-12-01T00:00:00Z'
+    const withoutDate = '- [Plain Entry](https://ivoputzer.github.io/blog/2025/plain/)'
+    deepEqual(parseBlogMetrics(withoutDate), {
+      articles: 1,
+      latestArticle: {
+        title: 'Plain Entry',
+        url: 'https://ivoputzer.github.io/blog/2025/plain/',
+        publishedAt: null
+      }
     })
 
-    const rss = `
-      <rss><channel>
-        <item>
-          <title><![CDATA[Native ESM FTW]]></title>
-          <link>https://ivoputzer.github.io/blog/2026/esm/</link>
-          <pubDate>Sun, 06 Dec 2026 10:00:00 GMT</pubDate>
-        </item>
-      </channel></rss>
-    `
-    deepEqual(parseLatestArticle(rss), {
-      title: 'Native ESM FTW',
-      url: 'https://ivoputzer.github.io/blog/2026/esm/',
-      publishedAt: 'Sun, 06 Dec 2026 10:00:00 GMT'
+    deepEqual(parseBlogMetrics('# Empty'), {
+      articles: 0,
+      latestArticle: null
     })
-
-    const minimalEntry = '<feed><entry><title>Title Only</title><link></link><published></published></entry></feed>'
-    deepEqual(parseLatestArticle(minimalEntry), {
-      title: 'Title Only',
-      url: null,
-      publishedAt: null
-    })
-
-    const noLinkNoDate = '<feed><entry><title>Bare</title></entry></feed>'
-    deepEqual(parseLatestArticle(noLinkNoDate), {
-      title: 'Bare',
-      url: null,
-      publishedAt: null
-    })
-
-    equal(parseLatestArticle('<feed></feed>'), null)
-    equal(parseLatestArticle('<feed><entry><title>   </title></entry></feed>'), null)
-    equal(parseLatestArticle('<feed><entry><id>1</id></entry></feed>'), null)
   })
 })
 
@@ -440,25 +381,15 @@ describe('collectStackOverflowMetrics', () => {
 })
 
 describe('collectBlogMetrics and collectMetrics', () => {
-  it('uses sitemap/llms index for total articles and Atom feed for latestArticle with fallbacks', async () => {
+  it('fetches llms.txt and extracts total articles and latestArticle', async () => {
     const fetchMock = async (url) => {
-      if (url === 'https://ivoputzer.github.io/feed.xml') {
-        return textResponse('Not Found', 404, 'Not Found')
-      }
-      if (url === 'https://ivoputzer.github.io/rss.xml') {
-        return textResponse('<rss><channel><item><title>Latest Post</title><link>https://ivoputzer.github.io/blog/2026/latest/</link></item></channel></rss>')
-      }
-      if (url === 'https://ivoputzer.github.io/sitemap.xml') {
-        return textResponse('Service Unavailable', 503, 'Service Unavailable')
-      }
-      if (url === 'https://ivoputzer.github.io/llms.txt') {
-        return textResponse([
-          '- https://ivoputzer.github.io/blog/2024/one/',
-          '- https://ivoputzer.github.io/blog/2025/two/',
-          '- https://ivoputzer.github.io/blog/2026/latest/'
-        ].join('\n'))
-      }
-      throw new Error(`Unexpected URL: ${url}`)
+      equal(url, 'https://ivoputzer.github.io/llms.txt')
+      return textResponse([
+        '## Blog',
+        '- [Latest Post](https://ivoputzer.github.io/blog/2026/latest/) (2026-12-01): Summary.',
+        '- [Second Post](https://ivoputzer.github.io/blog/2025/second/) (2025-10-02): Summary.',
+        '- [First Post](https://ivoputzer.github.io/blog/2024/first/) (2024-03-14): Summary.'
+      ].join('\n'))
     }
 
     const result = await collectBlogMetrics(config, { fetchImpl: fetchMock })
@@ -467,27 +398,9 @@ describe('collectBlogMetrics and collectMetrics', () => {
       latestArticle: {
         title: 'Latest Post',
         url: 'https://ivoputzer.github.io/blog/2026/latest/',
-        publishedAt: null
+        publishedAt: '2026-12-01'
       }
     })
-  })
-
-  it('falls back to feed entry count when articleCountUrls is empty and errors when all URLs fail', async () => {
-    const feedOnlyConfig = {
-      ...config,
-      articleCountUrls: undefined
-    }
-    const result = await collectBlogMetrics(feedOnlyConfig, {
-      fetchImpl: async () => textResponse('<feed><entry><title>A</title></entry><entry><title>B</title></entry></feed>')
-    })
-    equal(result.articles, 2)
-
-    await rejects(
-      () => collectBlogMetrics({ ...config, feedUrls: ['   '] }, {
-        fetchImpl: async () => textResponse('')
-      }),
-      /No feed URLs configured/
-    )
 
     await rejects(
       () => collectBlogMetrics(config, {
@@ -536,11 +449,8 @@ describe('collectBlogMetrics and collectMetrics', () => {
       if (url.startsWith('https://api.stackexchange.com/2.3/users')) {
         return jsonResponse({ items: [{ display_name: 'ivoputzer', reputation: 1100 }] })
       }
-      if (url === 'https://ivoputzer.github.io/feed.xml') {
-        return textResponse('<feed><entry><title>Hello</title><link href="https://ivoputzer.github.io/blog/2026/hello/"/></entry></feed>')
-      }
-      if (url === 'https://ivoputzer.github.io/sitemap.xml') {
-        return textResponse('<urlset><url><loc>https://ivoputzer.github.io/blog/2026/hello/</loc></url></urlset>')
+      if (url === 'https://ivoputzer.github.io/llms.txt') {
+        return textResponse('- [Hello](https://ivoputzer.github.io/blog/2026/hello/) (2026-12-01): Post.')
       }
       throw new Error(`Unexpected live fetch: ${url}`)
     }
@@ -559,7 +469,7 @@ describe('collectBlogMetrics and collectMetrics', () => {
         latestArticle: {
           title: 'Hello',
           url: 'https://ivoputzer.github.io/blog/2026/hello/',
-          publishedAt: null
+          publishedAt: '2026-12-01'
         }
       })
     } finally {

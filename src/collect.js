@@ -39,78 +39,23 @@ const OWNER_REPOS_QUERY = `
   }
 `
 
-const XML_ENTITIES = {
-  '&amp;': '&',
-  '&lt;': '<',
-  '&gt;': '>',
-  '&quot;': '"',
-  '&#39;': "'",
-  '&apos;': "'"
-}
+const BLOG_ENTRY_RE = /^- \[(.+?)\]\((https?:\/\/[^\s)]+\/blog\/\d{4}\/[^\s)]+)\)(?: \((\d{4}-\d{2}-\d{2})\))?/gm
 
 export function encodePackageName (name) {
   return encodeURIComponent(name).replace(/^%40/, '@')
 }
 
-export function countFeedEntries (xml) {
-  return (xml.match(/<(?:entry|item)(?=[\s>])/gi) ?? []).length
-}
-
-export function countArticlesFromIndex (text, pattern = defaultConfig.articleUrlPattern) {
-  const locMatches = [...text.matchAll(/<loc>([^<]+)<\/loc>/gi)]
-  if (locMatches.length > 0) {
-    return locMatches.filter((match) => pattern.test(match[1])).length
+export function parseBlogMetrics (markdown) {
+  const matches = [...markdown.matchAll(BLOG_ENTRY_RE)]
+  if (matches.length === 0) {
+    return { articles: 0, latestArticle: null }
   }
 
-  return text
-    .split(/\r?\n/)
-    .filter((line) => pattern.test(line))
-    .length
-}
-
-function cleanXmlText (raw) {
-  return raw
-    .replace(/^<!\[CDATA\[([\s\S]*?)\]\]>$/, '$1')
-    .replace(/&(?:amp|lt|gt|quot|#39|apos);/g, (entity) => XML_ENTITIES[entity])
-    .trim()
-}
-
-export function parseLatestArticle (xml) {
-  const blockMatch = xml.match(/<(entry|item)(?=[\s>])[^>]*>([\s\S]*?)<\/\1>/i)
-  if (!blockMatch) {
-    return null
+  const [, title, url, publishedAt = null] = matches[0]
+  return {
+    articles: matches.length,
+    latestArticle: { title, url, publishedAt }
   }
-
-  const block = blockMatch[2]
-  const titleMatch = block.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)
-  const title = titleMatch ? cleanXmlText(titleMatch[1].trim()) : ''
-  if (!title) {
-    return null
-  }
-
-  let url = null
-  const atomLinks = [...block.matchAll(/<link\b([^>]*?)\/?>/gi)]
-  for (const linkMatch of atomLinks) {
-    const attrs = linkMatch[1]
-    const hrefMatch = attrs.match(/\bhref=["']([^"']+)["']/i)
-    const relMatch = attrs.match(/\brel=["']([^"']+)["']/i)
-    if (hrefMatch && (!relMatch || relMatch[1].toLowerCase() === 'alternate')) {
-      url = cleanXmlText(hrefMatch[1])
-      break
-    }
-  }
-
-  if (!url) {
-    const rssLinkMatch = block.match(/<link\b[^>]*>([\s\S]*?)<\/link>/i)
-    if (rssLinkMatch) {
-      url = cleanXmlText(rssLinkMatch[1].trim()) || null
-    }
-  }
-
-  const dateMatch = block.match(/<(?:published|updated|pubDate)\b[^>]*>([\s\S]*?)<\/(?:published|updated|pubDate)>/i)
-  const publishedAt = dateMatch ? (cleanXmlText(dateMatch[1].trim()) || null) : null
-
-  return { title, url, publishedAt }
 }
 
 async function request (url, {
@@ -334,56 +279,16 @@ export async function collectStackOverflowMetrics (cfg = defaultConfig, {
   return { stackoverflow: match.reputation }
 }
 
-async function fetchFirstOkText (urls, { fetchImpl, timeoutMs, userAgent }) {
-  const candidates = urls.map((url) => url.trim()).filter(Boolean)
-  if (candidates.length === 0) {
-    throw new Error('No feed URLs configured')
-  }
-
-  let lastError = null
-  for (const url of candidates) {
-    const response = await fetchImpl(url, {
-      method: 'GET',
-      headers: { 'User-Agent': userAgent },
-      signal: AbortSignal.timeout(timeoutMs)
-    })
-
-    if (response.ok) {
-      return response.text()
-    }
-
-    lastError = new Error(`HTTP ${response.status} ${response.statusText} for ${url}`)
-  }
-
-  throw lastError
-}
-
 export async function collectBlogMetrics (cfg = defaultConfig, {
   fetchImpl = globalThis.fetch
 } = {}) {
-  const hasIndexUrls = (cfg.articleCountUrls ?? []).some((url) => url.trim().length > 0)
+  const response = await request(cfg.endpoints.llmsTxt, {
+    fetchImpl,
+    timeoutMs: cfg.requestTimeoutMs,
+    userAgent: cfg.userAgent
+  })
 
-  const [feedXml, indexText] = await Promise.all([
-    fetchFirstOkText(cfg.feedUrls, {
-      fetchImpl,
-      timeoutMs: cfg.requestTimeoutMs,
-      userAgent: cfg.userAgent
-    }),
-    hasIndexUrls
-      ? fetchFirstOkText(cfg.articleCountUrls, {
-        fetchImpl,
-        timeoutMs: cfg.requestTimeoutMs,
-        userAgent: cfg.userAgent
-      })
-      : Promise.resolve(null)
-  ])
-
-  const latestArticle = parseLatestArticle(feedXml)
-  const articles = indexText !== null
-    ? countArticlesFromIndex(indexText, cfg.articleUrlPattern)
-    : countFeedEntries(feedXml)
-
-  return { articles, latestArticle }
+  return parseBlogMetrics(await response.text())
 }
 
 export async function collectMetrics (options = {}) {
