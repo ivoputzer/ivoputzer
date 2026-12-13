@@ -1,5 +1,5 @@
 import { describe, it } from 'node:test'
-import assert from 'node:assert/strict'
+import { deepEqual, equal, throws } from 'node:assert/strict'
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -30,7 +30,7 @@ describe('buildArtifacts and writeArtifacts', () => {
       namedLogo: 'github'
     }, '1.3k')
 
-    assert.deepEqual(defPayload, {
+    deepEqual(defPayload, {
       schemaVersion: 1,
       label: 'stars',
       message: '1.3k',
@@ -48,15 +48,15 @@ describe('buildArtifacts and writeArtifacts', () => {
       namedLogo: 'git'
     }, '10')
 
-    assert.equal(customPayload.labelColor, '111111')
-    assert.equal(customPayload.style, 'flat')
+    equal(customPayload.labelColor, '111111')
+    equal(customPayload.style, 'flat')
   })
 
   it('builds stats.json and all 8 Shields.io badge JSON files', () => {
     const fixedDate = new Date('2026-12-13T03:17:00.000Z')
     const files = buildArtifacts(SAMPLE_METRICS, { now: fixedDate })
 
-    assert.deepEqual(Object.keys(files).sort(), [
+    deepEqual(Object.keys(files).sort(), [
       'articles.json',
       'contributions.json',
       'npm-downloads.json',
@@ -68,7 +68,7 @@ describe('buildArtifacts and writeArtifacts', () => {
       'upstream-prs.json'
     ])
 
-    assert.deepEqual(files['stats.json'], {
+    deepEqual(files['stats.json'], {
       updatedAt: '2026-12-13T03:17:00.000Z',
       raw: {
         contributions: 1420,
@@ -93,45 +93,45 @@ describe('buildArtifacts and writeArtifacts', () => {
       latestArticle: SAMPLE_METRICS.latestArticle
     })
 
-    assert.equal(files['contributions.json'].label, 'contributions (1y)')
-    assert.equal(files['contributions.json'].namedLogo, 'git')
-    assert.equal(files['contributions.json'].message, '1.4k')
+    equal(files['contributions.json'].label, 'contributions (1y)')
+    equal(files['contributions.json'].namedLogo, 'git')
+    equal(files['contributions.json'].message, '1.4k')
 
-    assert.equal(files['upstream-prs.json'].label, 'upstream PRs')
-    assert.equal(files['upstream-prs.json'].namedLogo, 'github')
+    equal(files['upstream-prs.json'].label, 'upstream PRs')
+    equal(files['upstream-prs.json'].namedLogo, 'github')
 
-    assert.equal(files['stars.json'].label, 'stars')
-    assert.equal(files['stars.json'].namedLogo, 'github')
+    equal(files['stars.json'].label, 'stars')
+    equal(files['stars.json'].namedLogo, 'github')
 
-    assert.equal(files['npm-packages.json'].label, 'npm packages')
-    assert.equal(files['npm-packages.json'].namedLogo, 'npm')
+    equal(files['npm-packages.json'].label, 'npm packages')
+    equal(files['npm-packages.json'].namedLogo, 'npm')
 
-    assert.equal(files['npm-downloads.json'].label, 'downloads')
-    assert.equal(files['npm-downloads.json'].namedLogo, 'npm')
-    assert.equal(files['npm-downloads.json'].message, '48.2k')
+    equal(files['npm-downloads.json'].label, 'downloads')
+    equal(files['npm-downloads.json'].namedLogo, 'npm')
+    equal(files['npm-downloads.json'].message, '48.2k')
 
-    assert.equal(files['runtime-deps.json'].label, 'runtime deps')
-    assert.equal(files['runtime-deps.json'].namedLogo, 'nodedotjs')
-    assert.equal(files['runtime-deps.json'].message, '0')
+    equal(files['runtime-deps.json'].label, 'runtime deps')
+    equal(files['runtime-deps.json'].namedLogo, 'nodedotjs')
+    equal(files['runtime-deps.json'].message, '0')
 
-    assert.equal(files['stackoverflow.json'].label, 'stackoverflow')
-    assert.equal(files['stackoverflow.json'].namedLogo, 'stackoverflow')
+    equal(files['stackoverflow.json'].label, 'stackoverflow')
+    equal(files['stackoverflow.json'].namedLogo, 'stackoverflow')
 
-    assert.equal(files['articles.json'].label, 'articles')
-    assert.equal(files['articles.json'].namedLogo, 'rss')
+    equal(files['articles.json'].label, 'articles')
+    equal(files['articles.json'].namedLogo, 'rss')
   })
 
   it('defaults latestArticle to null and rejects invalid metric values', () => {
     const withoutLatest = { ...SAMPLE_METRICS }
     delete withoutLatest.latestArticle
     const files = buildArtifacts(withoutLatest)
-    assert.equal(files['stats.json'].latestArticle, null)
+    equal(files['stats.json'].latestArticle, null)
 
-    assert.throws(
+    throws(
       () => buildArtifacts({ ...SAMPLE_METRICS, stars: -1 }),
       TypeError
     )
-    assert.throws(
+    throws(
       () => buildArtifacts({ ...SAMPLE_METRICS, stars: 1.5 }),
       TypeError
     )
@@ -187,16 +187,16 @@ describe('buildArtifacts and writeArtifacts', () => {
       })
 
       const writtenFiles = (await readdir(tempDir)).sort()
-      assert.equal(writtenFiles.length, 9)
+      equal(writtenFiles.length, 9)
 
       const parsedStats = JSON.parse(await readFile(join(tempDir, 'stats.json'), 'utf8'))
-      assert.equal(parsedStats.updatedAt, '2026-12-13T03:17:00.000Z')
-      assert.equal(parsedStats.raw.stars, 100)
-      assert.equal(parsedStats.formatted.contributions, '1.4k')
+      equal(parsedStats.updatedAt, '2026-12-13T03:17:00.000Z')
+      equal(parsedStats.raw.stars, 100)
+      equal(parsedStats.formatted.contributions, '1.4k')
 
       await writeArtifacts({ 'custom.json': { ok: true } }, tempDir)
       const custom = JSON.parse(await readFile(join(tempDir, 'custom.json'), 'utf8'))
-      assert.deepEqual(custom, { ok: true })
+      deepEqual(custom, { ok: true })
     } finally {
       await rm(tempDir, { recursive: true, force: true })
     }
@@ -204,8 +204,8 @@ describe('buildArtifacts and writeArtifacts', () => {
 
   it('detects direct CLI entrypoint execution', () => {
     const thisFile = fileURLToPath(import.meta.url)
-    assert.equal(isCliEntry(thisFile, import.meta.url), true)
-    assert.equal(isCliEntry('', import.meta.url), false)
-    assert.equal(isCliEntry('/other/script.js', import.meta.url), false)
+    equal(isCliEntry(thisFile, import.meta.url), true)
+    equal(isCliEntry('', import.meta.url), false)
+    equal(isCliEntry('/other/script.js', import.meta.url), false)
   })
 })

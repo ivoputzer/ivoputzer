@@ -1,5 +1,5 @@
 import { describe, it, beforeEach, afterEach } from 'node:test'
-import assert from 'node:assert/strict'
+import { deepEqual, equal, ok, rejects } from 'node:assert/strict'
 import { config } from '../src/config.js'
 import {
   encodePackageName,
@@ -31,16 +31,16 @@ function textResponse (body, status = 200, statusText = 'OK') {
 
 describe('collect helpers', () => {
   it('encodes scoped and unscoped npm package names', () => {
-    assert.equal(encodePackageName('@codin-gg/ctx'), '@codin-gg%2Fctx')
-    assert.equal(encodePackageName('plain-pkg'), 'plain-pkg')
+    equal(encodePackageName('@codin-gg/ctx'), '@codin-gg%2Fctx')
+    equal(encodePackageName('plain-pkg'), 'plain-pkg')
   })
 
   it('counts Atom <entry> and RSS <item> elements without false positives', () => {
     const atom = '<feed><entry><title>A</title></entry><entry xml:lang="en"><title>B</title></entry></feed>'
     const rss = '<rss><channel><items>ignored</items><item><title>1</title></item><item rdf:about="x"><title>2</title></item></channel></rss>'
-    assert.equal(countFeedEntries(atom), 2)
-    assert.equal(countFeedEntries(rss), 2)
-    assert.equal(countFeedEntries('<feed></feed>'), 0)
+    equal(countFeedEntries(atom), 2)
+    equal(countFeedEntries(rss), 2)
+    equal(countFeedEntries('<feed></feed>'), 0)
   })
 
   it('counts blog articles from pretty-printed sitemap, minified sitemap, and llms.txt', () => {
@@ -60,9 +60,9 @@ describe('collect helpers', () => {
       '- [About](https://ivoputzer.github.io/about/)'
     ].join('\n')
 
-    assert.equal(countArticlesFromIndex(prettySitemap), 2)
-    assert.equal(countArticlesFromIndex(minifiedSitemap), 3)
-    assert.equal(countArticlesFromIndex(llmsTxt), 2)
+    equal(countArticlesFromIndex(prettySitemap), 2)
+    equal(countArticlesFromIndex(minifiedSitemap), 3)
+    equal(countArticlesFromIndex(llmsTxt), 2)
   })
 
   it('parses latest article from Atom and RSS feeds', () => {
@@ -77,7 +77,7 @@ describe('collect helpers', () => {
         </entry>
       </feed>
     `
-    assert.deepEqual(parseLatestArticle(atom), {
+    deepEqual(parseLatestArticle(atom), {
       title: 'Zero & Minimal "Primitives" <2026> \'Now\' \'Here\'',
       url: 'https://ivoputzer.github.io/blog/2026/primitives/',
       publishedAt: '2026-11-10T00:00:00Z'
@@ -92,7 +92,7 @@ describe('collect helpers', () => {
         </entry>
       </feed>
     `
-    assert.deepEqual(parseLatestArticle(atomNoRel), {
+    deepEqual(parseLatestArticle(atomNoRel), {
       title: 'Plain Link',
       url: 'https://ivoputzer.github.io/blog/2026/plain/',
       publishedAt: '2026-12-01T00:00:00Z'
@@ -107,29 +107,29 @@ describe('collect helpers', () => {
         </item>
       </channel></rss>
     `
-    assert.deepEqual(parseLatestArticle(rss), {
+    deepEqual(parseLatestArticle(rss), {
       title: 'Native ESM FTW',
       url: 'https://ivoputzer.github.io/blog/2026/esm/',
       publishedAt: 'Sun, 06 Dec 2026 10:00:00 GMT'
     })
 
     const minimalEntry = '<feed><entry><title>Title Only</title><link></link><published></published></entry></feed>'
-    assert.deepEqual(parseLatestArticle(minimalEntry), {
+    deepEqual(parseLatestArticle(minimalEntry), {
       title: 'Title Only',
       url: null,
       publishedAt: null
     })
 
     const noLinkNoDate = '<feed><entry><title>Bare</title></entry></feed>'
-    assert.deepEqual(parseLatestArticle(noLinkNoDate), {
+    deepEqual(parseLatestArticle(noLinkNoDate), {
       title: 'Bare',
       url: null,
       publishedAt: null
     })
 
-    assert.equal(parseLatestArticle('<feed></feed>'), null)
-    assert.equal(parseLatestArticle('<feed><entry><title>   </title></entry></feed>'), null)
-    assert.equal(parseLatestArticle('<feed><entry><id>1</id></entry></feed>'), null)
+    equal(parseLatestArticle('<feed></feed>'), null)
+    equal(parseLatestArticle('<feed><entry><title>   </title></entry></feed>'), null)
+    equal(parseLatestArticle('<feed><entry><id>1</id></entry></feed>'), null)
   })
 })
 
@@ -150,7 +150,7 @@ describe('collectGitHubMetrics', () => {
   })
 
   it('throws when no GitHub token is provided', async () => {
-    await assert.rejects(
+    await rejects(
       () => collectGitHubMetrics(config, { fetchImpl: async () => jsonResponse({}) }),
       /Missing GitHub token/
     )
@@ -165,8 +165,8 @@ describe('collectGitHubMetrics', () => {
       const body = JSON.parse(init.body)
 
       if (body.query.includes('UserMetrics')) {
-        assert.equal(body.variables.login, 'ivoputzer')
-        assert.equal(
+        equal(body.variables.login, 'ivoputzer')
+        equal(
           body.variables.prQuery,
           'author:ivoputzer is:pr is:merged -user:ivoputzer -org:codin-gg'
         )
@@ -233,19 +233,19 @@ describe('collectGitHubMetrics', () => {
     }
 
     const result = await collectGitHubMetrics(config, { fetchImpl: fetchMock })
-    assert.deepEqual(result, {
+    deepEqual(result, {
       contributions: 1420,
       upstreamPrs: 37,
       stars: 225
     })
-    assert.equal(calls.length, 4)
-    assert.equal(calls[0].init.headers.Authorization, 'Bearer env-token')
-    assert.equal(calls[0].init.headers['User-Agent'], config.userAgent)
-    assert.ok(calls[0].init.signal instanceof AbortSignal)
+    equal(calls.length, 4)
+    equal(calls[0].init.headers.Authorization, 'Bearer env-token')
+    equal(calls[0].init.headers['User-Agent'], config.userAgent)
+    ok(calls[0].init.signal instanceof AbortSignal)
   })
 
   it('handles GraphQL errors, missing user, missing owner, and HTTP failures', async () => {
-    await assert.rejects(
+    await rejects(
       () => collectGitHubMetrics(config, {
         token: 'tok',
         fetchImpl: async () => jsonResponse({}, 401, 'Unauthorized')
@@ -253,7 +253,7 @@ describe('collectGitHubMetrics', () => {
       /HTTP 401 Unauthorized/
     )
 
-    await assert.rejects(
+    await rejects(
       () => collectGitHubMetrics(config, {
         token: 'tok',
         fetchImpl: async () => jsonResponse({ errors: [{ message: 'Bad credentials' }] })
@@ -261,7 +261,7 @@ describe('collectGitHubMetrics', () => {
       /GitHub GraphQL error: Bad credentials/
     )
 
-    await assert.rejects(
+    await rejects(
       () => collectGitHubMetrics(config, {
         token: 'tok',
         fetchImpl: async (_url, init) => {
@@ -277,7 +277,7 @@ describe('collectGitHubMetrics', () => {
       /GitHub user not found: ivoputzer/
     )
 
-    await assert.rejects(
+    await rejects(
       () => collectGitHubMetrics(config, {
         token: 'tok',
         fetchImpl: async (_url, init) => {
@@ -352,12 +352,12 @@ describe('collectNpmMetrics', () => {
     }
 
     const result = await collectNpmMetrics(customConfig, { fetchImpl: fetchMock })
-    assert.deepEqual(result, {
+    deepEqual(result, {
       npmPackages: 4,
       npmDownloads: 48_210,
       runtimeDeps: 2
     })
-    assert.ok(!requestedUrls.includes('https://registry.npmjs.org/ignored-pkg/latest'))
+    ok(!requestedUrls.includes('https://registry.npmjs.org/ignored-pkg/latest'))
   })
 
   it('paginates search results when total exceeds page size', async () => {
@@ -381,16 +381,16 @@ describe('collectNpmMetrics', () => {
     }
 
     const result = await collectNpmMetrics(config, { fetchImpl: fetchMock })
-    assert.equal(result.npmPackages, 251)
-    assert.equal(result.npmDownloads, 251)
-    assert.equal(result.runtimeDeps, 0)
+    equal(result.npmPackages, 251)
+    equal(result.npmDownloads, 251)
+    equal(result.runtimeDeps, 0)
   })
 
   it('handles empty search responses without objects field', async () => {
     const result = await collectNpmMetrics(config, {
       fetchImpl: async () => jsonResponse({})
     })
-    assert.deepEqual(result, { npmPackages: 0, npmDownloads: 0, runtimeDeps: 0 })
+    deepEqual(result, { npmPackages: 0, npmDownloads: 0, runtimeDeps: 0 })
   })
 })
 
@@ -398,7 +398,7 @@ describe('collectStackOverflowMetrics', () => {
   it('extracts reputation matching display_name case-insensitively', async () => {
     const result = await collectStackOverflowMetrics(config, {
       fetchImpl: async (url) => {
-        assert.equal(url, 'https://api.stackexchange.com/2.3/users/ivoputzer?site=stackoverflow')
+        equal(url, 'https://api.stackexchange.com/2.3/users/ivoputzer?site=stackoverflow')
         return jsonResponse({
           items: [
             { display_name: 'other', reputation: 10 },
@@ -407,7 +407,7 @@ describe('collectStackOverflowMetrics', () => {
         })
       }
     })
-    assert.deepEqual(result, { stackoverflow: 2345 })
+    deepEqual(result, { stackoverflow: 2345 })
   })
 
   it('falls back to ?inname= query on HTTP 400 and throws if user is missing', async () => {
@@ -424,13 +424,13 @@ describe('collectStackOverflowMetrics', () => {
       }
     })
 
-    assert.deepEqual(result, { stackoverflow: 512 })
-    assert.deepEqual(urls, [
+    deepEqual(result, { stackoverflow: 512 })
+    deepEqual(urls, [
       'https://api.stackexchange.com/2.3/users/ivoputzer?site=stackoverflow',
       'https://api.stackexchange.com/2.3/users?inname=ivoputzer&site=stackoverflow'
     ])
 
-    await assert.rejects(
+    await rejects(
       () => collectStackOverflowMetrics(config, {
         fetchImpl: async () => jsonResponse({})
       }),
@@ -462,7 +462,7 @@ describe('collectBlogMetrics and collectMetrics', () => {
     }
 
     const result = await collectBlogMetrics(config, { fetchImpl: fetchMock })
-    assert.deepEqual(result, {
+    deepEqual(result, {
       articles: 3,
       latestArticle: {
         title: 'Latest Post',
@@ -480,16 +480,16 @@ describe('collectBlogMetrics and collectMetrics', () => {
     const result = await collectBlogMetrics(feedOnlyConfig, {
       fetchImpl: async () => textResponse('<feed><entry><title>A</title></entry><entry><title>B</title></entry></feed>')
     })
-    assert.equal(result.articles, 2)
+    equal(result.articles, 2)
 
-    await assert.rejects(
+    await rejects(
       () => collectBlogMetrics({ ...config, feedUrls: ['   '] }, {
         fetchImpl: async () => textResponse('')
       }),
       /No feed URLs configured/
     )
 
-    await assert.rejects(
+    await rejects(
       () => collectBlogMetrics(config, {
         fetchImpl: async () => textResponse('Down', 502, 'Bad Gateway')
       }),
@@ -547,7 +547,7 @@ describe('collectBlogMetrics and collectMetrics', () => {
 
     try {
       const metrics = await collectMetrics()
-      assert.deepEqual(metrics, {
+      deepEqual(metrics, {
         contributions: 980,
         upstreamPrs: 19,
         stars: 120,
