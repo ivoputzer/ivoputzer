@@ -73,6 +73,25 @@ const OWNER_REPOS_QUERY = `
 
 const BLOG_ENTRY_RE = /^- \[(.+?)\]\((https?:\/\/[^\s)]+\/blog\/\d{4}\/[^\s)]+)\)(?: \((\d{4}-\d{2}-\d{2})\))?/gm
 const IGNORED_CI_CONCLUSIONS = new Set(['cancelled', 'skipped', 'neutral'])
+const BULK_DOWNLOAD_CHUNK_SIZE = 100
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+export async function mapPool (items, concurrency, fn) {
+  const results = new Array(items.length)
+  let nextIndex = 0
+
+  async function worker () {
+    while (nextIndex < items.length) {
+      const current = nextIndex++
+      results[current] = await fn(items[current], current)
+    }
+  }
+
+  const workerCount = Math.min(concurrency, items.length)
+  await Promise.all(Array.from({ length: workerCount }, () => worker()))
+  return results
+}
 
 export function encodePackageName (name) {
   return encodeURIComponent(name).replace(/^%40/, '@')
@@ -152,23 +171,36 @@ async function request (url, {
   method = 'GET',
   headers = {},
   body,
-  allowStatuses = []
+  allowStatuses = [],
+  maxRetries = 2,
+  retryBaseDelayMs = defaultConfig.retryBaseDelayMs
 }) {
-  const response = await fetchImpl(url, {
-    method,
-    headers: {
-      'User-Agent': userAgent,
-      ...headers
-    },
-    body,
-    signal: AbortSignal.timeout(timeoutMs)
-  })
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetchImpl(url, {
+      method,
+      headers: {
+        'User-Agent': userAgent,
+        ...headers
+      },
+      body,
+      signal: AbortSignal.timeout(timeoutMs)
+    })
 
-  if (!response.ok && !allowStatuses.includes(response.status)) {
-    throw new Error(`HTTP ${response.status} ${response.statusText} for ${url}`)
+    if (response.status === 429 && attempt < maxRetries) {
+      const retryAfterSec = Number(response.headers.get('retry-after'))
+      const delayMs = retryAfterSec > 0
+        ? retryAfterSec * 1_000
+        : retryBaseDelayMs * (2 ** attempt)
+      await sleep(delayMs)
+      continue
+    }
+
+    if (!response.ok && !allowStatuses.includes(response.status)) {
+      throw new Error(`HTTP ${response.status} ${response.statusText} for ${url}`)
+    }
+
+    return response
   }
-
-  return response
 }
 
 export async function collectGitHubMetrics (cfg = defaultConfig, {
@@ -180,6 +212,7 @@ export async function collectGitHubMetrics (cfg = defaultConfig, {
     throw new Error('Missing GitHub token: set GH_STATS_TOKEN or GITHUB_TOKEN')
   }
 
+  const retryBaseDelayMs = cfg.retryBaseDelayMs ?? defaultConfig.retryBaseDelayMs
   const scopeExclusions = [`-user:${cfg.username}`, ...cfg.orgs.map((org) => `-org:${org}`)]
   const prQuery = [`author:${cfg.username}`, 'is:pr', 'is:merged', ...scopeExclusions].join(' ')
   const reviewQuery = ['is:pr', `reviewed-by:${cfg.username}`, ...scopeExclusions].join(' ')
@@ -189,6 +222,7 @@ export async function collectGitHubMetrics (cfg = defaultConfig, {
       fetchImpl,
       timeoutMs: cfg.requestTimeoutMs,
       userAgent: cfg.userAgent,
+      retryBaseDelayMs,
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
@@ -322,12 +356,13 @@ export async function collectGitHubMetrics (cfg = defaultConfig, {
     const windowDays = cfg.ciWindowDays ?? 30
     const sinceDate = new Date(now.getTime() - windowDays * 86_400_000).toISOString().slice(0, 10)
 
-    const runLists = await Promise.all(ciRepos.map(async ({ nameWithOwner, branch }) => {
+    const runLists = await mapPool(ciRepos, 8, async ({ nameWithOwner, branch }) => {
       const url = `${cfg.endpoints.githubApi}/repos/${nameWithOwner}/actions/runs?branch=${encodeURIComponent(branch)}&status=completed&created=%3E%3D${sinceDate}&per_page=100`
       const res = await request(url, {
         fetchImpl,
         timeoutMs: cfg.requestTimeoutMs,
         userAgent: cfg.userAgent,
+        retryBaseDelayMs,
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: 'application/vnd.github+json'
@@ -341,7 +376,7 @@ export async function collectGitHubMetrics (cfg = defaultConfig, {
 
       const data = await res.json()
       return data.workflow_runs ?? []
-    }))
+    })
 
     let verdictRuns = 0
     let greenRuns = 0
@@ -396,6 +431,7 @@ export async function collectGitHubMetrics (cfg = defaultConfig, {
 export async function collectNpmMetrics (cfg = defaultConfig, {
   fetchImpl = globalThis.fetch
 } = {}) {
+  const retryBaseDelayMs = cfg.retryBaseDelayMs ?? defaultConfig.retryBaseDelayMs
   const size = 250
   const searchedNames = []
   let from = 0
@@ -408,6 +444,7 @@ export async function collectNpmMetrics (cfg = defaultConfig, {
       fetchImpl,
       timeoutMs: cfg.requestTimeoutMs,
       userAgent: cfg.userAgent,
+      retryBaseDelayMs,
       headers: { Accept: 'application/json' }
     })
     const searchData = await searchRes.json()
@@ -437,11 +474,12 @@ export async function collectNpmMetrics (cfg = defaultConfig, {
     }
   }
 
-  const orgResults = await Promise.all([...candidateOrgs].map(async (org) => {
+  const orgResults = await mapPool([...candidateOrgs], 8, async (org) => {
     const res = await request(`${cfg.endpoints.npmOrgPackages}/${encodeURIComponent(org)}/package`, {
       fetchImpl,
       timeoutMs: cfg.requestTimeoutMs,
       userAgent: cfg.userAgent,
+      retryBaseDelayMs,
       headers: { Accept: 'application/json' },
       allowStatuses: [404]
     })
@@ -450,7 +488,7 @@ export async function collectNpmMetrics (cfg = defaultConfig, {
     }
     const pkgMap = await res.json()
     return Object.keys(pkgMap)
-  }))
+  })
 
   const verifiedOrgs = orgResults.filter((pkgs) => pkgs !== null)
   const npmOrgs = verifiedOrgs.length
@@ -466,12 +504,13 @@ export async function collectNpmMetrics (cfg = defaultConfig, {
   const ignoreSet = new Set(cfg.runtimeDepsIgnoreList)
   const inspectedNames = packageNames.filter((pkgName) => !ignoreSet.has(pkgName))
 
-  async function fetchDownloadPoint (baseUrl, pkgName) {
+  async function fetchSingleDownload (baseUrl, pkgName) {
     const encoded = encodePackageName(pkgName)
     const res = await request(`${baseUrl}/${encoded}`, {
       fetchImpl,
       timeoutMs: cfg.requestTimeoutMs,
       userAgent: cfg.userAgent,
+      retryBaseDelayMs,
       headers: { Accept: 'application/json' },
       allowStatuses: [404]
     })
@@ -482,23 +521,72 @@ export async function collectNpmMetrics (cfg = defaultConfig, {
     return data.downloads ?? 0
   }
 
-  const [yearlyDownloadCounts, weeklyDownloadCounts, manifests] = await Promise.all([
-    Promise.all(packageNames.map((pkgName) => fetchDownloadPoint(cfg.endpoints.npmDownloads, pkgName))),
-    Promise.all(packageNames.map((pkgName) => fetchDownloadPoint(cfg.endpoints.npmWeeklyDownloads, pkgName))),
-    Promise.all(inspectedNames.map(async (pkgName) => {
+  function buildDownloadTasks (baseUrl, names) {
+    const scoped = []
+    const unscoped = []
+    for (const pkgName of names) {
+      if (pkgName.startsWith('@')) {
+        scoped.push(pkgName)
+      } else {
+        unscoped.push(pkgName)
+      }
+    }
+
+    const tasks = scoped.map((pkgName) => () => fetchSingleDownload(baseUrl, pkgName))
+
+    for (let i = 0; i < unscoped.length; i += BULK_DOWNLOAD_CHUNK_SIZE) {
+      const chunk = unscoped.slice(i, i + BULK_DOWNLOAD_CHUNK_SIZE)
+      if (chunk.length === 1) {
+        tasks.push(() => fetchSingleDownload(baseUrl, chunk[0]))
+      } else {
+        const joined = chunk.map((pkgName) => encodeURIComponent(pkgName)).join(',')
+        tasks.push(async () => {
+          const res = await request(`${baseUrl}/${joined}`, {
+            fetchImpl,
+            timeoutMs: cfg.requestTimeoutMs,
+            userAgent: cfg.userAgent,
+            retryBaseDelayMs,
+            headers: { Accept: 'application/json' },
+            allowStatuses: [404]
+          })
+          if (res.status === 404) {
+            return 0
+          }
+          const data = await res.json()
+          let sum = 0
+          for (const entry of Object.values(data)) {
+            sum += entry?.downloads ?? 0
+          }
+          return sum
+        })
+      }
+    }
+
+    return tasks
+  }
+
+  async function fetchTotalDownloads (baseUrl, names) {
+    const tasks = buildDownloadTasks(baseUrl, names)
+    const counts = await mapPool(tasks, 4, (task) => task())
+    return counts.reduce((sum, count) => sum + count, 0)
+  }
+
+  const [npmDownloads, npmWeeklyDownloads, manifests] = await Promise.all([
+    fetchTotalDownloads(cfg.endpoints.npmDownloads, packageNames),
+    fetchTotalDownloads(cfg.endpoints.npmWeeklyDownloads, packageNames),
+    mapPool(inspectedNames, 16, async (pkgName) => {
       const encoded = encodePackageName(pkgName)
       const res = await request(`${cfg.endpoints.npmRegistry}/${encoded}/latest`, {
         fetchImpl,
         timeoutMs: cfg.requestTimeoutMs,
         userAgent: cfg.userAgent,
+        retryBaseDelayMs,
         headers: { Accept: 'application/json' }
       })
       return res.json()
-    }))
+    })
   ])
 
-  const npmDownloads = yearlyDownloadCounts.reduce((sum, count) => sum + count, 0)
-  const npmWeeklyDownloads = weeklyDownloadCounts.reduce((sum, count) => sum + count, 0)
   const knownDeps = new Map()
   const directDeps = new Set()
 
@@ -542,7 +630,7 @@ export async function collectNpmMetrics (cfg = defaultConfig, {
   let frontier = [...directDeps]
 
   while (frontier.length > 0) {
-    const levelSubDeps = await Promise.all(frontier.map(async (depName) => {
+    const levelSubDeps = await mapPool(frontier, 16, async (depName) => {
       if (knownDeps.has(depName)) {
         return knownDeps.get(depName)
       }
@@ -551,6 +639,7 @@ export async function collectNpmMetrics (cfg = defaultConfig, {
         fetchImpl,
         timeoutMs: cfg.requestTimeoutMs,
         userAgent: cfg.userAgent,
+        retryBaseDelayMs,
         headers: { Accept: 'application/json' },
         allowStatuses: [404]
       })
@@ -558,7 +647,7 @@ export async function collectNpmMetrics (cfg = defaultConfig, {
         return []
       }
       return extractDependencyNames(await res.json())
-    }))
+    })
 
     const nextFrontier = []
     for (const subDeps of levelSubDeps) {
@@ -591,12 +680,14 @@ export async function collectNpmMetrics (cfg = defaultConfig, {
 export async function collectStackOverflowMetrics (cfg = defaultConfig, {
   fetchImpl = globalThis.fetch
 } = {}) {
+  const retryBaseDelayMs = cfg.retryBaseDelayMs ?? defaultConfig.retryBaseDelayMs
   const encodedUser = encodeURIComponent(cfg.username)
   const primaryUrl = `${cfg.endpoints.stackOverflowUsers}/${encodedUser}?site=stackoverflow`
   let response = await request(primaryUrl, {
     fetchImpl,
     timeoutMs: cfg.requestTimeoutMs,
     userAgent: cfg.userAgent,
+    retryBaseDelayMs,
     headers: { Accept: 'application/json' },
     allowStatuses: [400]
   })
@@ -607,6 +698,7 @@ export async function collectStackOverflowMetrics (cfg = defaultConfig, {
       fetchImpl,
       timeoutMs: cfg.requestTimeoutMs,
       userAgent: cfg.userAgent,
+      retryBaseDelayMs,
       headers: { Accept: 'application/json' }
     })
   }
@@ -628,7 +720,8 @@ export async function collectBlogMetrics (cfg = defaultConfig, {
   const response = await request(cfg.endpoints.llmsTxt, {
     fetchImpl,
     timeoutMs: cfg.requestTimeoutMs,
-    userAgent: cfg.userAgent
+    userAgent: cfg.userAgent,
+    retryBaseDelayMs: cfg.retryBaseDelayMs ?? defaultConfig.retryBaseDelayMs
   })
 
   return parseBlogMetrics(await response.text())

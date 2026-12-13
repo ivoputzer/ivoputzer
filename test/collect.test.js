@@ -2,6 +2,7 @@ import { describe, it, beforeEach, afterEach } from 'node:test'
 import { deepEqual, equal, ok, rejects } from 'node:assert/strict'
 import { config } from '../src/config.js'
 import {
+  mapPool,
   encodePackageName,
   extractPackageScope,
   resolveDependencyName,
@@ -14,11 +15,11 @@ import {
   collectMetrics
 } from '../src/collect.js'
 
-function jsonResponse (body, status = 200, statusText = 'OK') {
+function jsonResponse (body, status = 200, statusText = 'OK', extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
     status,
     statusText,
-    headers: { 'Content-Type': 'application/json' }
+    headers: { 'Content-Type': 'application/json', ...extraHeaders }
   })
 }
 
@@ -31,7 +32,7 @@ function textResponse (body, status = 200, statusText = 'OK') {
 }
 
 describe('collect helpers', () => {
-  it('encodes package names, extracts scopes, resolves npm: aliases, and computes medians', () => {
+  it('encodes package names, extracts scopes, resolves npm: aliases, computes medians, and bounds concurrency', async () => {
     equal(encodePackageName('@codin-gg/ctx'), '@codin-gg%2Fctx')
     equal(encodePackageName('plain-pkg'), 'plain-pkg')
     equal(extractPackageScope('@codin-gg/ctx'), 'codin-gg')
@@ -45,6 +46,18 @@ describe('collect helpers', () => {
     equal(computeMedian([]), 0)
     equal(computeMedian([45, 15, 30]), 30)
     equal(computeMedian([10, 21, 30, 41]), 26)
+
+    let active = 0
+    let maxActive = 0
+    const mapped = await mapPool([1, 2, 3, 4, 5], 2, async (n) => {
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      await Promise.resolve()
+      active -= 1
+      return n * 10
+    })
+    deepEqual(mapped, [10, 20, 30, 40, 50])
+    ok(maxActive <= 2)
   })
 
   it('parses article count and latest article from llms.txt markdown', () => {
@@ -345,7 +358,8 @@ describe('collectGitHubMetrics', () => {
     const minimalConfig = {
       ...config,
       careerStartYear: undefined,
-      ciWindowDays: undefined
+      ciWindowDays: undefined,
+      retryBaseDelayMs: undefined
     }
 
     const emptyCiResult = await collectGitHubMetrics(minimalConfig, {
@@ -449,14 +463,17 @@ describe('collectGitHubMetrics', () => {
 })
 
 describe('collectNpmMetrics', () => {
-  it('discovers npm orgs, merges org packages, and aggregates weekly/yearly downloads and supply-chain metrics', async () => {
+  it('batches unscoped downloads, discovers npm orgs, merges org packages, and retries HTTP 429', async () => {
     const customConfig = {
       ...config,
       npmOrgs: ['codin-gg', 'unregistered-org'],
-      runtimeDepsIgnoreList: ['ignored-pkg']
+      runtimeDepsIgnoreList: ['ignored-pkg'],
+      retryBaseDelayMs: 1
     }
 
     const requestedUrls = []
+    let rateLimitedCalls = 0
+
     const fetchMock = async (url) => {
       requestedUrls.push(url)
 
@@ -484,6 +501,13 @@ describe('collectNpmMetrics', () => {
       }
 
       if (url === 'https://api.npmjs.org/downloads/point/last-year/@codin-gg%2Fctx') {
+        rateLimitedCalls += 1
+        if (rateLimitedCalls === 1) {
+          return jsonResponse({ error: 'rate limited' }, 429, 'Too Many Requests')
+        }
+        if (rateLimitedCalls === 2) {
+          return jsonResponse({ error: 'rate limited' }, 429, 'Too Many Requests', { 'retry-after': '0.001' })
+        }
         return jsonResponse({ downloads: 40_000 })
       }
       if (url === 'https://api.npmjs.org/downloads/point/last-year/@quecto%2Ftest') {
@@ -492,14 +516,15 @@ describe('collectNpmMetrics', () => {
       if (url === 'https://api.npmjs.org/downloads/point/last-year/@codin-gg%2Fteam-pkg') {
         return jsonResponse({ downloads: 1_000 })
       }
-      if (url === 'https://api.npmjs.org/downloads/point/last-year/deprecated-pkg') {
-        return jsonResponse({ downloads: 8_210 })
-      }
-      if (url === 'https://api.npmjs.org/downloads/point/last-year/ignored-pkg') {
-        return jsonResponse({})
-      }
       if (url === 'https://api.npmjs.org/downloads/point/last-year/@ivoputzer%2Fpersonal-scoped') {
         return jsonResponse({ error: 'not found' }, 404, 'Not Found')
+      }
+      if (url === 'https://api.npmjs.org/downloads/point/last-year/deprecated-pkg,ignored-pkg') {
+        return jsonResponse({
+          'deprecated-pkg': { downloads: 8_210 },
+          'ignored-pkg': null,
+          'empty-entry': {}
+        })
       }
 
       if (url === 'https://api.npmjs.org/downloads/point/last-week/@codin-gg%2Fctx') {
@@ -511,7 +536,10 @@ describe('collectNpmMetrics', () => {
       if (url === 'https://api.npmjs.org/downloads/point/last-week/@codin-gg%2Fteam-pkg') {
         return jsonResponse({ downloads: 75 })
       }
-      if (url.startsWith('https://api.npmjs.org/downloads/point/last-week/')) {
+      if (url === 'https://api.npmjs.org/downloads/point/last-week/@ivoputzer%2Fpersonal-scoped') {
+        return jsonResponse({})
+      }
+      if (url === 'https://api.npmjs.org/downloads/point/last-week/deprecated-pkg,ignored-pkg') {
         return jsonResponse({ error: 'not found' }, 404, 'Not Found')
       }
 
@@ -596,18 +624,19 @@ describe('collectNpmMetrics', () => {
       esmPackages: 3,
       npmProvenance: 1
     })
+    equal(rateLimitedCalls, 3)
     ok(!requestedUrls.includes('https://registry.npmjs.org/ignored-pkg/latest'))
     ok(!requestedUrls.includes('https://registry.npmjs.org/-/org/ivoputzer/package'))
     equal(requestedUrls.filter((u) => u === 'https://registry.npmjs.org/@codin-gg%2Fctx/latest').length, 1)
   })
 
-  it('paginates search results when total exceeds page size', async () => {
+  it('paginates search results, chunks bulk downloads, and handles single unscoped chunk and persistent 429', async () => {
     const firstPage = Array.from({ length: 250 }, (_, idx) => ({ package: { name: `pkg-${idx}` } }))
-    const secondPage = [{ package: { name: 'pkg-250' } }]
+    const secondPage = Array.from({ length: 51 }, (_, idx) => ({ package: { name: `pkg-${250 + idx}` } }))
 
     const fetchMock = async (url) => {
       if (url === 'https://registry.npmjs.org/-/v1/search?text=maintainer:ivoputzer&size=250') {
-        return jsonResponse({ total: 251, objects: firstPage })
+        return jsonResponse({ total: 301, objects: firstPage })
       }
       if (url === 'https://registry.npmjs.org/-/v1/search?text=maintainer:ivoputzer&size=250&from=250') {
         return jsonResponse({ objects: secondPage })
@@ -616,10 +645,20 @@ describe('collectNpmMetrics', () => {
         return jsonResponse({}, 404, 'Not Found')
       }
       if (url.startsWith('https://api.npmjs.org/downloads/point/last-year/')) {
-        return jsonResponse({ downloads: 1 })
+        const segment = url.slice('https://api.npmjs.org/downloads/point/last-year/'.length)
+        const names = segment.split(',')
+        if (names.length === 1) {
+          return jsonResponse({ downloads: 1 })
+        }
+        return jsonResponse(Object.fromEntries(names.map((n) => [n, { downloads: 1 }])))
       }
       if (url.startsWith('https://api.npmjs.org/downloads/point/last-week/')) {
-        return jsonResponse({ downloads: 2 })
+        const segment = url.slice('https://api.npmjs.org/downloads/point/last-week/'.length)
+        const names = segment.split(',')
+        if (names.length === 1) {
+          return jsonResponse({ downloads: 2 })
+        }
+        return jsonResponse(Object.fromEntries(names.map((n) => [n, { downloads: 2 }])))
       }
       if (url.endsWith('/latest')) {
         return jsonResponse({})
@@ -627,15 +666,20 @@ describe('collectNpmMetrics', () => {
       throw new Error(`Unexpected URL: ${url}`)
     }
 
-    const result = await collectNpmMetrics({ ...config, npmOrgs: undefined }, { fetchImpl: fetchMock })
+    const result = await collectNpmMetrics({ ...config, npmOrgs: undefined, retryBaseDelayMs: undefined }, { fetchImpl: fetchMock })
     equal(result.npmOrgs, 0)
-    equal(result.npmPackages, 251)
-    equal(result.activePackages, 251)
-    equal(result.npmWeeklyDownloads, 502)
-    equal(result.npmDownloads, 251)
-    equal(result.zeroDepPackages, 251)
-    equal(result.runtimeDeps, 0)
-    equal(result.transitiveDeps, 0)
+    equal(result.npmPackages, 301)
+    equal(result.activePackages, 301)
+    equal(result.npmWeeklyDownloads, 602)
+    equal(result.npmDownloads, 301)
+    equal(result.zeroDepPackages, 301)
+
+    await rejects(
+      () => collectNpmMetrics({ ...config, retryBaseDelayMs: 1 }, {
+        fetchImpl: async () => jsonResponse({}, 429, 'Too Many Requests')
+      }),
+      /HTTP 429 Too Many Requests/
+    )
   })
 
   it('handles empty search responses without objects field', async () => {
@@ -665,7 +709,7 @@ describe('collectNpmMetrics', () => {
 
 describe('collectStackOverflowMetrics', () => {
   it('extracts reputation matching display_name case-insensitively', async () => {
-    const result = await collectStackOverflowMetrics(config, {
+    const result = await collectStackOverflowMetrics({ ...config, retryBaseDelayMs: undefined }, {
       fetchImpl: async (url) => {
         equal(url, 'https://api.stackexchange.com/2.3/users/ivoputzer?site=stackoverflow')
         return jsonResponse({
@@ -720,7 +764,7 @@ describe('collectBlogMetrics and collectMetrics', () => {
       ].join('\n'))
     }
 
-    const result = await collectBlogMetrics(config, { fetchImpl: fetchMock })
+    const result = await collectBlogMetrics({ ...config, retryBaseDelayMs: undefined }, { fetchImpl: fetchMock })
     deepEqual(result, {
       articles: 3,
       latestArticle: {

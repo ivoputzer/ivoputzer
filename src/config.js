@@ -6,6 +6,7 @@ export const config = {
   ciWindowDays: 30,
   runtimeDepsIgnoreList: [],
   requestTimeoutMs: 15_000,
+  retryBaseDelayMs: 500,
   userAgent: 'ivoputzer-metrics-collector/1.0 (+https://github.com/ivoputzer/ivoputzer)',
   endpoints: {
     githubGraphql: 'https://api.github.com/graphql',
