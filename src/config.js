@@ -23,6 +23,12 @@ export const config = {
         namedLogo: 'git',
         color: '2ea44f'
       },
+      totalContributions: {
+        file: 'total-contributions.json',
+        label: 'contributions (total)',
+        namedLogo: 'git',
+        color: '2ea44f'
+      },
       upstreamPrs: {
         file: 'upstream-prs.json',
         label: 'upstream PRs',
@@ -47,11 +53,45 @@ export const config = {
         namedLogo: 'npm',
         color: 'cb3837'
       },
+      installSize: {
+        file: 'install-size.json',
+        label: 'install size',
+        namedLogo: 'npm',
+        color: 'cb3837',
+        format: 'bytes'
+      },
+      zeroDepPackages: {
+        file: 'zero-dep-packages.json',
+        label: 'zero-dep pkgs',
+        namedLogo: 'nodedotjs',
+        color: '339933',
+        format: 'ratio'
+      },
       runtimeDeps: {
         file: 'runtime-deps.json',
         label: 'runtime deps',
         namedLogo: 'nodedotjs',
         color: '339933'
+      },
+      transitiveDeps: {
+        file: 'transitive-deps.json',
+        label: 'transitive deps',
+        namedLogo: 'nodedotjs',
+        color: '339933'
+      },
+      esmPackages: {
+        file: 'esm-packages.json',
+        label: 'esm packages',
+        namedLogo: 'javascript',
+        color: 'f7df1e',
+        format: 'ratio'
+      },
+      npmProvenance: {
+        file: 'npm-provenance.json',
+        label: 'npm provenance',
+        namedLogo: 'npm',
+        color: '2ea44f',
+        format: 'ratio'
       },
       stackoverflow: {
         file: 'stackoverflow.json',

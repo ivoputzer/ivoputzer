@@ -4,6 +4,7 @@ const USER_SUMMARY_QUERY = `
   query UserMetrics($login: String!, $prQuery: String!) {
     user(login: $login) {
       contributionsCollection {
+        contributionYears
         contributionCalendar {
           totalContributions
         }
@@ -43,6 +44,40 @@ const BLOG_ENTRY_RE = /^- \[(.+?)\]\((https?:\/\/[^\s)]+\/blog\/\d{4}\/[^\s)]+)\
 
 export function encodePackageName (name) {
   return encodeURIComponent(name).replace(/^%40/, '@')
+}
+
+export function resolveDependencyName (name, spec) {
+  if (typeof spec === 'string' && spec.startsWith('npm:')) {
+    const aliased = spec.slice(4)
+    const atIndex = aliased.indexOf('@', aliased.startsWith('@') ? 1 : 0)
+    return atIndex === -1 ? aliased : aliased.slice(0, atIndex)
+  }
+  return name
+}
+
+function extractDependencyNames (manifest) {
+  if (!manifest?.dependencies) {
+    return []
+  }
+  return Object.entries(manifest.dependencies).map(([name, spec]) =>
+    resolveDependencyName(name, spec)
+  )
+}
+
+function buildYearlyContributionsQuery (years) {
+  const fields = years
+    .map((year) =>
+      `y${year}: contributionsCollection(from: "${year}-01-01T00:00:00Z", to: "${year}-12-31T23:59:59Z") { contributionCalendar { totalContributions } }`
+    )
+    .join('\n      ')
+
+  return `
+    query YearlyContributions($login: String!) {
+      user(login: $login) {
+        ${fields}
+      }
+    }
+  `
 }
 
 export function parseBlogMetrics (markdown) {
@@ -122,6 +157,30 @@ export async function collectGitHubMetrics (cfg = defaultConfig, {
     return payload.data
   }
 
+  async function collectUserContributionsAndPrs () {
+    const summaryData = await graphql(USER_SUMMARY_QUERY, { login: cfg.username, prQuery })
+    if (!summaryData?.user) {
+      throw new Error(`GitHub user not found: ${cfg.username}`)
+    }
+
+    const collection = summaryData.user.contributionsCollection
+    const contributions = collection.contributionCalendar.totalContributions
+    const upstreamPrs = summaryData.upstreamPrs.issueCount
+    const years = (collection.contributionYears ?? []).filter((year) => Number.isInteger(year))
+
+    if (years.length === 0) {
+      return { contributions, totalContributions: contributions, upstreamPrs }
+    }
+
+    const yearlyData = await graphql(buildYearlyContributionsQuery(years), { login: cfg.username })
+    const totalContributions = years.reduce(
+      (sum, year) => sum + (yearlyData?.user?.[`y${year}`]?.contributionCalendar?.totalContributions ?? 0),
+      0
+    )
+
+    return { contributions, totalContributions, upstreamPrs }
+  }
+
   async function collectOwnerStars (owner) {
     let stars = 0
     let cursor = null
@@ -149,20 +208,14 @@ export async function collectGitHubMetrics (cfg = defaultConfig, {
   }
 
   const owners = [...new Set([cfg.username, ...cfg.orgs])]
-  const [summaryData, ...ownerStars] = await Promise.all([
-    graphql(USER_SUMMARY_QUERY, { login: cfg.username, prQuery }),
+  const [userStats, ...ownerStars] = await Promise.all([
+    collectUserContributionsAndPrs(),
     ...owners.map((owner) => collectOwnerStars(owner))
   ])
 
-  if (!summaryData?.user) {
-    throw new Error(`GitHub user not found: ${cfg.username}`)
-  }
-
-  const contributions = summaryData.user.contributionsCollection.contributionCalendar.totalContributions
-  const upstreamPrs = summaryData.upstreamPrs.issueCount
   const stars = ownerStars.reduce((sum, count) => sum + count, 0)
 
-  return { contributions, upstreamPrs, stars }
+  return { ...userStats, stars }
 }
 
 export async function collectNpmMetrics (cfg = defaultConfig, {
@@ -199,8 +252,9 @@ export async function collectNpmMetrics (cfg = defaultConfig, {
   }
 
   const ignoreSet = new Set(cfg.runtimeDepsIgnoreList)
+  const inspectedNames = packageNames.filter((pkgName) => !ignoreSet.has(pkgName))
 
-  const [downloadCounts, depCounts] = await Promise.all([
+  const [downloadCounts, manifests] = await Promise.all([
     Promise.all(packageNames.map(async (pkgName) => {
       const encoded = encodePackageName(pkgName)
       const res = await request(`${cfg.endpoints.npmDownloads}/${encoded}`, {
@@ -216,10 +270,7 @@ export async function collectNpmMetrics (cfg = defaultConfig, {
       const data = await res.json()
       return data.downloads ?? 0
     })),
-    Promise.all(packageNames.map(async (pkgName) => {
-      if (ignoreSet.has(pkgName)) {
-        return 0
-      }
+    Promise.all(inspectedNames.map(async (pkgName) => {
       const encoded = encodePackageName(pkgName)
       const res = await request(`${cfg.endpoints.npmRegistry}/${encoded}/latest`, {
         fetchImpl,
@@ -227,21 +278,95 @@ export async function collectNpmMetrics (cfg = defaultConfig, {
         userAgent: cfg.userAgent,
         headers: { Accept: 'application/json' }
       })
-      const manifest = await res.json()
-      if (manifest.deprecated) {
-        return 0
-      }
-      return manifest.dependencies ? Object.keys(manifest.dependencies).length : 0
+      return res.json()
     }))
   ])
 
   const npmDownloads = downloadCounts.reduce((sum, count) => sum + count, 0)
-  const runtimeDeps = depCounts.reduce((sum, count) => sum + count, 0)
+  const knownDeps = new Map()
+  const directDeps = new Set()
+
+  let activePackages = 0
+  let runtimeDeps = 0
+  let zeroDepPackages = 0
+  let installSize = 0
+  let esmPackages = 0
+  let npmProvenance = 0
+
+  for (const manifest of manifests) {
+    if (manifest.deprecated) {
+      continue
+    }
+
+    activePackages += 1
+    const deps = extractDependencyNames(manifest)
+    if (manifest.name) {
+      knownDeps.set(manifest.name, deps)
+    }
+
+    runtimeDeps += deps.length
+    if (deps.length === 0) {
+      zeroDepPackages += 1
+    }
+    for (const dep of deps) {
+      directDeps.add(dep)
+    }
+
+    installSize += manifest.dist?.unpackedSize ?? 0
+    if (manifest.type === 'module' || manifest.exports) {
+      esmPackages += 1
+    }
+    if (manifest.dist?.attestations) {
+      npmProvenance += 1
+    }
+  }
+
+  const visited = new Set(directDeps)
+  const transitiveSet = new Set()
+  let frontier = [...directDeps]
+
+  while (frontier.length > 0) {
+    const levelSubDeps = await Promise.all(frontier.map(async (depName) => {
+      if (knownDeps.has(depName)) {
+        return knownDeps.get(depName)
+      }
+      const encoded = encodePackageName(depName)
+      const res = await request(`${cfg.endpoints.npmRegistry}/${encoded}/latest`, {
+        fetchImpl,
+        timeoutMs: cfg.requestTimeoutMs,
+        userAgent: cfg.userAgent,
+        headers: { Accept: 'application/json' },
+        allowStatuses: [404]
+      })
+      if (res.status === 404) {
+        return []
+      }
+      return extractDependencyNames(await res.json())
+    }))
+
+    const nextFrontier = []
+    for (const subDeps of levelSubDeps) {
+      for (const child of subDeps) {
+        transitiveSet.add(child)
+        if (!visited.has(child)) {
+          visited.add(child)
+          nextFrontier.push(child)
+        }
+      }
+    }
+    frontier = nextFrontier
+  }
 
   return {
     npmPackages: total,
+    activePackages,
     npmDownloads,
-    runtimeDeps
+    installSize,
+    zeroDepPackages,
+    runtimeDeps,
+    transitiveDeps: transitiveSet.size,
+    esmPackages,
+    npmProvenance
   }
 }
 

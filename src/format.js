@@ -25,3 +25,29 @@ export function formatCompact (n) {
 
   return `${sign}${formatScaled(abs, 1_000_000_000)}B`
 }
+
+export function formatBytes (bytes) {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) {
+    throw new TypeError(`Expected a non-negative finite byte count, received ${String(bytes)}`)
+  }
+
+  const rounded = Math.round(bytes)
+
+  if (rounded < 1_000) {
+    return `${rounded} B`
+  }
+
+  if (rounded < 999_950) {
+    return `${formatScaled(rounded, 1_000)} kB`
+  }
+
+  if (rounded < 999_950_000) {
+    return `${formatScaled(rounded, 1_000_000)} MB`
+  }
+
+  return `${formatScaled(rounded, 1_000_000_000)} GB`
+}
+
+export function formatRatio (count, total) {
+  return `${formatCompact(count)}/${formatCompact(total)}`
+}

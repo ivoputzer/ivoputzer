@@ -3,18 +3,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { config as defaultConfig } from './config.js'
 import { collectMetrics } from './collect.js'
-import { formatCompact } from './format.js'
-
-const METRIC_KEYS = [
-  'contributions',
-  'upstreamPrs',
-  'stars',
-  'npmPackages',
-  'npmDownloads',
-  'runtimeDeps',
-  'stackoverflow',
-  'articles'
-]
+import { formatBytes, formatCompact, formatRatio } from './format.js'
 
 export function createBadgePayload (badgeConfig, message, shieldsDefaults = defaultConfig.shields) {
   return {
@@ -28,20 +17,33 @@ export function createBadgePayload (badgeConfig, message, shieldsDefaults = defa
   }
 }
 
+function formatMetricValue (value, format, activePackages) {
+  if (format === 'bytes') {
+    return formatBytes(value)
+  }
+  if (format === 'ratio') {
+    return formatRatio(value, activePackages)
+  }
+  return formatCompact(value)
+}
+
 export function buildArtifacts (metrics, {
   config = defaultConfig,
   now = new Date()
 } = {}) {
+  const metricKeys = Object.keys(config.shields.badges)
+  const activePackages = metrics.activePackages ?? metrics.npmPackages
   const raw = {}
   const formatted = {}
 
-  for (const key of METRIC_KEYS) {
+  for (const key of metricKeys) {
     const value = metrics[key]
     if (!Number.isInteger(value) || value < 0) {
       throw new TypeError(`Expected non-negative integer for metric "${key}", received ${String(value)}`)
     }
+    const badgeConfig = config.shields.badges[key]
     raw[key] = value
-    formatted[key] = formatCompact(value)
+    formatted[key] = formatMetricValue(value, badgeConfig.format, activePackages)
   }
 
   const stats = {
@@ -55,7 +57,7 @@ export function buildArtifacts (metrics, {
     'stats.json': stats
   }
 
-  for (const key of METRIC_KEYS) {
+  for (const key of metricKeys) {
     const badgeConfig = config.shields.badges[key]
     files[badgeConfig.file] = createBadgePayload(badgeConfig, formatted[key], config.shields)
   }

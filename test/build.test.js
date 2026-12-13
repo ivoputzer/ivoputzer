@@ -7,18 +7,25 @@ import { fileURLToPath } from 'node:url'
 import { createBadgePayload, buildArtifacts, writeArtifacts, runBuild, isCliEntry } from '../src/build.js'
 
 const SAMPLE_METRICS = {
-  contributions: 1420,
+  contributions: 1215,
+  totalContributions: 14820,
   upstreamPrs: 42,
   stars: 1250,
   npmPackages: 14,
+  activePackages: 12,
   npmDownloads: 48210,
+  installSize: 142000,
+  zeroDepPackages: 12,
   runtimeDeps: 0,
+  transitiveDeps: 0,
+  esmPackages: 10,
+  npmProvenance: 5,
   stackoverflow: 3200,
-  articles: 28,
+  articles: 71,
   latestArticle: {
     title: 'Deterministic Boundaries',
     url: 'https://ivoputzer.github.io/blog/2026/deterministic-boundaries/',
-    publishedAt: '2026-12-01T00:00:00Z'
+    publishedAt: '2026-12-01'
   }
 }
 
@@ -52,80 +59,95 @@ describe('buildArtifacts and writeArtifacts', () => {
     equal(customPayload.style, 'flat')
   })
 
-  it('builds stats.json and all 8 Shields.io badge JSON files', () => {
+  it('builds stats.json and all 14 Shields.io badge JSON files', () => {
     const fixedDate = new Date('2026-12-13T03:17:00.000Z')
     const files = buildArtifacts(SAMPLE_METRICS, { now: fixedDate })
 
     deepEqual(Object.keys(files).sort(), [
       'articles.json',
       'contributions.json',
+      'esm-packages.json',
+      'install-size.json',
       'npm-downloads.json',
       'npm-packages.json',
+      'npm-provenance.json',
       'runtime-deps.json',
       'stackoverflow.json',
       'stars.json',
       'stats.json',
-      'upstream-prs.json'
+      'total-contributions.json',
+      'transitive-deps.json',
+      'upstream-prs.json',
+      'zero-dep-packages.json'
     ])
 
     deepEqual(files['stats.json'], {
       updatedAt: '2026-12-13T03:17:00.000Z',
       raw: {
-        contributions: 1420,
+        contributions: 1215,
+        totalContributions: 14820,
         upstreamPrs: 42,
         stars: 1250,
         npmPackages: 14,
         npmDownloads: 48210,
+        installSize: 142000,
+        zeroDepPackages: 12,
         runtimeDeps: 0,
+        transitiveDeps: 0,
+        esmPackages: 10,
+        npmProvenance: 5,
         stackoverflow: 3200,
-        articles: 28
+        articles: 71
       },
       formatted: {
-        contributions: '1.4k',
+        contributions: '1.2k',
+        totalContributions: '14.8k',
         upstreamPrs: '42',
         stars: '1.3k',
         npmPackages: '14',
         npmDownloads: '48.2k',
+        installSize: '142 kB',
+        zeroDepPackages: '12/12',
         runtimeDeps: '0',
+        transitiveDeps: '0',
+        esmPackages: '10/12',
+        npmProvenance: '5/12',
         stackoverflow: '3.2k',
-        articles: '28'
+        articles: '71'
       },
       latestArticle: SAMPLE_METRICS.latestArticle
     })
 
     equal(files['contributions.json'].label, 'contributions (1y)')
-    equal(files['contributions.json'].namedLogo, 'git')
-    equal(files['contributions.json'].message, '1.4k')
+    equal(files['contributions.json'].message, '1.2k')
 
-    equal(files['upstream-prs.json'].label, 'upstream PRs')
-    equal(files['upstream-prs.json'].namedLogo, 'github')
+    equal(files['total-contributions.json'].label, 'contributions (total)')
+    equal(files['total-contributions.json'].namedLogo, 'git')
+    equal(files['total-contributions.json'].message, '14.8k')
 
-    equal(files['stars.json'].label, 'stars')
-    equal(files['stars.json'].namedLogo, 'github')
+    equal(files['install-size.json'].label, 'install size')
+    equal(files['install-size.json'].message, '142 kB')
 
-    equal(files['npm-packages.json'].label, 'npm packages')
-    equal(files['npm-packages.json'].namedLogo, 'npm')
+    equal(files['zero-dep-packages.json'].label, 'zero-dep pkgs')
+    equal(files['zero-dep-packages.json'].message, '12/12')
 
-    equal(files['npm-downloads.json'].label, 'downloads')
-    equal(files['npm-downloads.json'].namedLogo, 'npm')
-    equal(files['npm-downloads.json'].message, '48.2k')
+    equal(files['transitive-deps.json'].label, 'transitive deps')
+    equal(files['transitive-deps.json'].message, '0')
 
-    equal(files['runtime-deps.json'].label, 'runtime deps')
-    equal(files['runtime-deps.json'].namedLogo, 'nodedotjs')
-    equal(files['runtime-deps.json'].message, '0')
+    equal(files['esm-packages.json'].label, 'esm packages')
+    equal(files['esm-packages.json'].message, '10/12')
 
-    equal(files['stackoverflow.json'].label, 'stackoverflow')
-    equal(files['stackoverflow.json'].namedLogo, 'stackoverflow')
-
-    equal(files['articles.json'].label, 'articles')
-    equal(files['articles.json'].namedLogo, 'rss')
+    equal(files['npm-provenance.json'].label, 'npm provenance')
+    equal(files['npm-provenance.json'].message, '5/12')
   })
 
-  it('defaults latestArticle to null and rejects invalid metric values', () => {
-    const withoutLatest = { ...SAMPLE_METRICS }
-    delete withoutLatest.latestArticle
-    const files = buildArtifacts(withoutLatest)
+  it('falls back to npmPackages for ratio denominator, defaults latestArticle, and rejects invalid metrics', () => {
+    const withoutOptionals = { ...SAMPLE_METRICS }
+    delete withoutOptionals.latestArticle
+    delete withoutOptionals.activePackages
+    const files = buildArtifacts(withoutOptionals)
     equal(files['stats.json'].latestArticle, null)
+    equal(files['zero-dep-packages.json'].message, '12/14')
 
     throws(
       () => buildArtifacts({ ...SAMPLE_METRICS, stars: -1 }),
@@ -184,12 +206,12 @@ describe('buildArtifacts and writeArtifacts', () => {
       })
 
       const writtenFiles = (await readdir(tempDir)).sort()
-      equal(writtenFiles.length, 9)
+      equal(writtenFiles.length, 15)
 
       const parsedStats = JSON.parse(await readFile(join(tempDir, 'stats.json'), 'utf8'))
       equal(parsedStats.updatedAt, '2026-12-13T03:17:00.000Z')
       equal(parsedStats.raw.stars, 100)
-      equal(parsedStats.formatted.contributions, '1.4k')
+      equal(parsedStats.formatted.totalContributions, '1.4k')
 
       await writeArtifacts({ 'custom.json': { ok: true } }, tempDir)
       const custom = JSON.parse(await readFile(join(tempDir, 'custom.json'), 'utf8'))

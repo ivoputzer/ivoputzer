@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import { equal, throws } from 'node:assert/strict'
-import { formatCompact } from '../src/format.js'
+import { formatBytes, formatCompact, formatRatio } from '../src/format.js'
 
 describe('formatCompact', () => {
   it('formats exact integers below 1000', () => {
@@ -34,5 +34,31 @@ describe('formatCompact', () => {
     for (const invalid of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, '100', null, undefined]) {
       throws(() => formatCompact(invalid), TypeError)
     }
+  })
+})
+
+describe('formatBytes and formatRatio', () => {
+  it('formats byte counts across B, kB, MB, and GB', () => {
+    equal(formatBytes(0), '0 B')
+    equal(formatBytes(512), '512 B')
+    equal(formatBytes(25_103), '25.1 kB')
+    equal(formatBytes(142_000), '142 kB')
+    equal(formatBytes(999_950), '1 MB')
+    equal(formatBytes(1_250_000), '1.3 MB')
+    equal(formatBytes(999_950_000), '1 GB')
+    equal(formatBytes(2_450_000_000), '2.5 GB')
+  })
+
+  it('throws TypeError for negative or non-finite byte values', () => {
+    for (const invalid of [-1, Number.NaN, Number.POSITIVE_INFINITY, '1024', null]) {
+      throws(() => formatBytes(invalid), TypeError)
+    }
+  })
+
+  it('formats compact numerator/denominator ratios', () => {
+    equal(formatRatio(0, 0), '0/0')
+    equal(formatRatio(12, 12), '12/12')
+    equal(formatRatio(76, 80), '76/80')
+    equal(formatRatio(1_200, 1_500), '1.2k/1.5k')
   })
 })
