@@ -4,6 +4,12 @@ const USER_SUMMARY_QUERY = `
   query UserMetrics($login: String!, $reviewQuery: String!) {
     user(login: $login) {
       createdAt
+      organizations(first: 100) {
+        totalCount
+        nodes {
+          login
+        }
+      }
       contributionsCollection {
         contributionYears
         contributionCalendar {
@@ -70,6 +76,14 @@ const IGNORED_CI_CONCLUSIONS = new Set(['cancelled', 'skipped', 'neutral'])
 
 export function encodePackageName (name) {
   return encodeURIComponent(name).replace(/^%40/, '@')
+}
+
+export function extractPackageScope (name) {
+  if (!name.startsWith('@')) {
+    return null
+  }
+  const slashIndex = name.indexOf('/')
+  return slashIndex > 1 ? name.slice(1, slashIndex) : null
 }
 
 export function resolveDependencyName (name, spec) {
@@ -205,13 +219,27 @@ export async function collectGitHubMetrics (cfg = defaultConfig, {
     const startYear = Math.min(cfg.careerStartYear ?? createdYear, createdYear)
     const yearsShipping = Math.max(0, currentYear - startYear)
 
+    const orgLogins = new Set(cfg.orgs.map((org) => org.toLowerCase()))
+    for (const orgNode of summaryData.user.organizations?.nodes ?? []) {
+      if (orgNode?.login) {
+        orgLogins.add(orgNode.login.toLowerCase())
+      }
+    }
+    const githubOrgs = Math.max(summaryData.user.organizations?.totalCount ?? 0, orgLogins.size)
+
     const collection = summaryData.user.contributionsCollection
     const contributions = collection.contributionCalendar.totalContributions
     const upstreamReviews = summaryData.upstreamReviews.issueCount
     const years = (collection.contributionYears ?? []).filter((year) => Number.isInteger(year))
 
     if (years.length === 0) {
-      return { yearsShipping, contributions, totalContributions: contributions, upstreamReviews }
+      return {
+        yearsShipping,
+        githubOrgs,
+        contributions,
+        totalContributions: contributions,
+        upstreamReviews
+      }
     }
 
     const yearlyData = await graphql(buildYearlyContributionsQuery(years), { login: cfg.username })
@@ -220,7 +248,13 @@ export async function collectGitHubMetrics (cfg = defaultConfig, {
       0
     )
 
-    return { yearsShipping, contributions, totalContributions, upstreamReviews }
+    return {
+      yearsShipping,
+      githubOrgs,
+      contributions,
+      totalContributions,
+      upstreamReviews
+    }
   }
 
   async function collectUpstreamPrsAndRepos () {
@@ -363,9 +397,9 @@ export async function collectNpmMetrics (cfg = defaultConfig, {
   fetchImpl = globalThis.fetch
 } = {}) {
   const size = 250
-  const packageNames = []
+  const searchedNames = []
   let from = 0
-  let total = 0
+  let searchTotal = 0
 
   while (true) {
     const query = `text=maintainer:${encodeURIComponent(cfg.username)}&size=${size}${from > 0 ? `&from=${from}` : ''}`
@@ -380,37 +414,77 @@ export async function collectNpmMetrics (cfg = defaultConfig, {
     const objects = searchData.objects ?? []
 
     for (const entry of objects) {
-      packageNames.push(entry.package.name)
+      searchedNames.push(entry.package.name)
     }
 
-    total = searchData.total ?? Math.max(total, packageNames.length)
+    searchTotal = searchData.total ?? Math.max(searchTotal, searchedNames.length)
 
-    if (packageNames.length >= total || objects.length < size) {
+    if (searchedNames.length >= searchTotal || objects.length < size) {
       break
     }
 
     from += objects.length
   }
 
+  const lowerUsername = cfg.username.toLowerCase()
+  const candidateOrgs = new Set(
+    [...(cfg.npmOrgs ?? []), ...cfg.orgs].map((org) => org.toLowerCase())
+  )
+  for (const pkgName of searchedNames) {
+    const scope = extractPackageScope(pkgName)
+    if (scope && scope.toLowerCase() !== lowerUsername) {
+      candidateOrgs.add(scope.toLowerCase())
+    }
+  }
+
+  const orgResults = await Promise.all([...candidateOrgs].map(async (org) => {
+    const res = await request(`${cfg.endpoints.npmOrgPackages}/${encodeURIComponent(org)}/package`, {
+      fetchImpl,
+      timeoutMs: cfg.requestTimeoutMs,
+      userAgent: cfg.userAgent,
+      headers: { Accept: 'application/json' },
+      allowStatuses: [404]
+    })
+    if (res.status === 404) {
+      return null
+    }
+    const pkgMap = await res.json()
+    return Object.keys(pkgMap)
+  }))
+
+  const verifiedOrgs = orgResults.filter((pkgs) => pkgs !== null)
+  const npmOrgs = verifiedOrgs.length
+  const packageSet = new Set(searchedNames)
+  for (const orgPkgNames of verifiedOrgs) {
+    for (const pkgName of orgPkgNames) {
+      packageSet.add(pkgName)
+    }
+  }
+
+  const packageNames = [...packageSet]
+  const total = Math.max(searchTotal, packageNames.length)
   const ignoreSet = new Set(cfg.runtimeDepsIgnoreList)
   const inspectedNames = packageNames.filter((pkgName) => !ignoreSet.has(pkgName))
 
-  const [downloadCounts, manifests] = await Promise.all([
-    Promise.all(packageNames.map(async (pkgName) => {
-      const encoded = encodePackageName(pkgName)
-      const res = await request(`${cfg.endpoints.npmDownloads}/${encoded}`, {
-        fetchImpl,
-        timeoutMs: cfg.requestTimeoutMs,
-        userAgent: cfg.userAgent,
-        headers: { Accept: 'application/json' },
-        allowStatuses: [404]
-      })
-      if (res.status === 404) {
-        return 0
-      }
-      const data = await res.json()
-      return data.downloads ?? 0
-    })),
+  async function fetchDownloadPoint (baseUrl, pkgName) {
+    const encoded = encodePackageName(pkgName)
+    const res = await request(`${baseUrl}/${encoded}`, {
+      fetchImpl,
+      timeoutMs: cfg.requestTimeoutMs,
+      userAgent: cfg.userAgent,
+      headers: { Accept: 'application/json' },
+      allowStatuses: [404]
+    })
+    if (res.status === 404) {
+      return 0
+    }
+    const data = await res.json()
+    return data.downloads ?? 0
+  }
+
+  const [yearlyDownloadCounts, weeklyDownloadCounts, manifests] = await Promise.all([
+    Promise.all(packageNames.map((pkgName) => fetchDownloadPoint(cfg.endpoints.npmDownloads, pkgName))),
+    Promise.all(packageNames.map((pkgName) => fetchDownloadPoint(cfg.endpoints.npmWeeklyDownloads, pkgName))),
     Promise.all(inspectedNames.map(async (pkgName) => {
       const encoded = encodePackageName(pkgName)
       const res = await request(`${cfg.endpoints.npmRegistry}/${encoded}/latest`, {
@@ -423,7 +497,8 @@ export async function collectNpmMetrics (cfg = defaultConfig, {
     }))
   ])
 
-  const npmDownloads = downloadCounts.reduce((sum, count) => sum + count, 0)
+  const npmDownloads = yearlyDownloadCounts.reduce((sum, count) => sum + count, 0)
+  const npmWeeklyDownloads = weeklyDownloadCounts.reduce((sum, count) => sum + count, 0)
   const knownDeps = new Map()
   const directDeps = new Set()
 
@@ -499,8 +574,10 @@ export async function collectNpmMetrics (cfg = defaultConfig, {
   }
 
   return {
+    npmOrgs,
     npmPackages: total,
     activePackages,
+    npmWeeklyDownloads,
     npmDownloads,
     installSize,
     zeroDepPackages,

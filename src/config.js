@@ -1,6 +1,7 @@
 export const config = {
   username: 'ivoputzer',
   orgs: ['codin-gg'],
+  npmOrgs: ['codin-gg', 'quecto'],
   careerStartYear: 2012,
   ciWindowDays: 30,
   runtimeDepsIgnoreList: [],
@@ -11,7 +12,9 @@ export const config = {
     githubApi: 'https://api.github.com',
     npmSearch: 'https://registry.npmjs.org/-/v1/search',
     npmRegistry: 'https://registry.npmjs.org',
+    npmOrgPackages: 'https://registry.npmjs.org/-/org',
     npmDownloads: 'https://api.npmjs.org/downloads/point/last-year',
+    npmWeeklyDownloads: 'https://api.npmjs.org/downloads/point/last-week',
     stackOverflowUsers: 'https://api.stackexchange.com/2.3/users',
     llmsTxt: 'https://ivoputzer.github.io/llms.txt'
   },
@@ -44,6 +47,12 @@ export const config = {
         label: 'contributions (total)',
         namedLogo: 'git',
         color: '2ea44f'
+      },
+      githubOrgs: {
+        file: 'github-orgs.json',
+        label: 'github orgs',
+        namedLogo: 'github',
+        color: '0969da'
       },
       upstreamPrs: {
         file: 'upstream-prs.json',
@@ -83,9 +92,21 @@ export const config = {
         color: '2088ff',
         format: 'duration'
       },
+      npmOrgs: {
+        file: 'npm-orgs.json',
+        label: 'npm orgs',
+        namedLogo: 'npm',
+        color: 'cb3837'
+      },
       npmPackages: {
         file: 'npm-packages.json',
         label: 'npm packages',
+        namedLogo: 'npm',
+        color: 'cb3837'
+      },
+      npmWeeklyDownloads: {
+        file: 'npm-weekly-downloads.json',
+        label: 'weekly downloads',
         namedLogo: 'npm',
         color: 'cb3837'
       },
@@ -97,7 +118,7 @@ export const config = {
       },
       installSize: {
         file: 'install-size.json',
-        label: 'install size',
+        label: 'total unpack size',
         namedLogo: 'npm',
         color: 'cb3837',
         format: 'bytes'

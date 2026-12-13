@@ -11,14 +11,17 @@ const SAMPLE_METRICS = {
   yearsShipping: 14,
   contributions: 1215,
   totalContributions: 14820,
+  githubOrgs: 5,
   upstreamPrs: 42,
   upstreamRepos: 24,
   upstreamReviews: 64,
   stars: 1250,
   ciGreenRate: 99.4,
   medianCiSeconds: 34,
+  npmOrgs: 2,
   npmPackages: 14,
   activePackages: 12,
+  npmWeeklyDownloads: 2100,
   npmDownloads: 48210,
   installSize: 142000,
   zeroDepPackages: 12,
@@ -65,7 +68,7 @@ describe('buildArtifacts and writeArtifacts', () => {
     equal(customPayload.style, 'flat')
   })
 
-  it('builds stats.json and all 20 Shields.io badge JSON files', () => {
+  it('builds stats.json and all 23 Shields.io badge JSON files', () => {
     const fixedDate = new Date('2026-12-13T03:17:00.000Z')
     const files = buildArtifacts(SAMPLE_METRICS, { now: fixedDate })
 
@@ -73,12 +76,15 @@ describe('buildArtifacts and writeArtifacts', () => {
       'articles.json',
       'contributions.json',
       'esm-packages.json',
+      'github-orgs.json',
       'install-size.json',
       'latest-article.json',
       'median-ci.json',
       'npm-downloads.json',
+      'npm-orgs.json',
       'npm-packages.json',
       'npm-provenance.json',
+      'npm-weekly-downloads.json',
       'pipeline-health.json',
       'runtime-deps.json',
       'stackoverflow.json',
@@ -99,13 +105,16 @@ describe('buildArtifacts and writeArtifacts', () => {
         yearsShipping: 14,
         contributions: 1215,
         totalContributions: 14820,
+        githubOrgs: 5,
         upstreamPrs: 42,
         upstreamRepos: 24,
         upstreamReviews: 64,
         stars: 1250,
         ciGreenRate: 99.4,
         medianCiSeconds: 34,
+        npmOrgs: 2,
         npmPackages: 14,
+        npmWeeklyDownloads: 2100,
         npmDownloads: 48210,
         installSize: 142000,
         zeroDepPackages: 12,
@@ -120,13 +129,16 @@ describe('buildArtifacts and writeArtifacts', () => {
         yearsShipping: '14+ yrs',
         contributions: '1.2k',
         totalContributions: '14.8k',
+        githubOrgs: '5',
         upstreamPrs: '42',
         upstreamRepos: '24',
         upstreamReviews: '64',
         stars: '1.3k',
         ciGreenRate: '99.4%',
         medianCiSeconds: '34s',
+        npmOrgs: '2',
         npmPackages: '14',
+        npmWeeklyDownloads: '2.1k',
         npmDownloads: '48.2k',
         installSize: '142 kB',
         zeroDepPackages: '12/12',
@@ -140,23 +152,17 @@ describe('buildArtifacts and writeArtifacts', () => {
       latestArticle: SAMPLE_METRICS.latestArticle
     })
 
-    equal(files['years-shipping.json'].label, 'in production')
-    equal(files['years-shipping.json'].message, '14+ yrs')
+    equal(files['github-orgs.json'].label, 'github orgs')
+    equal(files['github-orgs.json'].message, '5')
 
-    equal(files['upstream-repos.json'].label, 'upstream repos')
-    equal(files['upstream-repos.json'].message, '24')
+    equal(files['npm-orgs.json'].label, 'npm orgs')
+    equal(files['npm-orgs.json'].message, '2')
 
-    equal(files['upstream-reviews.json'].label, 'upstream reviews')
-    equal(files['upstream-reviews.json'].message, '64')
+    equal(files['npm-weekly-downloads.json'].label, 'weekly downloads')
+    equal(files['npm-weekly-downloads.json'].message, '2.1k')
 
-    equal(files['pipeline-health.json'].label, 'pipeline health')
-    equal(files['pipeline-health.json'].message, '99.4%')
-
-    equal(files['median-ci.json'].label, 'median CI')
-    equal(files['median-ci.json'].message, '34s')
-
-    equal(files['latest-article.json'].label, 'latest post')
-    equal(files['latest-article.json'].message, 'Deterministic Boundaries')
+    equal(files['install-size.json'].label, 'total unpack size')
+    equal(files['install-size.json'].message, '142 kB')
   })
 
   it('handles optional fields, custom config without latestArticle badge, and invalid metric values', () => {
@@ -207,6 +213,7 @@ describe('buildArtifacts and writeArtifacts', () => {
             data: {
               user: {
                 createdAt: '2013-01-01T00:00:00Z',
+                organizations: { totalCount: 5, nodes: [{ login: 'codin-gg' }] },
                 contributionsCollection: { contributionCalendar: { totalContributions: 1420 } }
               },
               upstreamReviews: { issueCount: 10 }
@@ -238,6 +245,9 @@ describe('buildArtifacts and writeArtifacts', () => {
       if (url.startsWith('https://registry.npmjs.org/-/v1/search')) {
         return new Response(JSON.stringify({ total: 0, objects: [] }), { status: 200 })
       }
+      if (url.startsWith('https://registry.npmjs.org/-/org/')) {
+        return new Response(JSON.stringify({}), { status: 404 })
+      }
       if (url.startsWith('https://api.stackexchange.com/2.3/users')) {
         return new Response(JSON.stringify({ items: [{ display_name: 'ivoputzer', reputation: 900 }] }), { status: 200 })
       }
@@ -257,11 +267,11 @@ describe('buildArtifacts and writeArtifacts', () => {
       })
 
       const writtenFiles = (await readdir(tempDir)).sort()
-      equal(writtenFiles.length, 21)
+      equal(writtenFiles.length, 24)
 
       const parsedStats = JSON.parse(await readFile(join(tempDir, 'stats.json'), 'utf8'))
       equal(parsedStats.updatedAt, '2026-12-13T03:17:00.000Z')
-      equal(parsedStats.raw.stars, 100)
+      equal(parsedStats.raw.githubOrgs, 5)
       equal(parsedStats.formatted.yearsShipping, '14+ yrs')
 
       const latestBadge = JSON.parse(await readFile(join(tempDir, 'latest-article.json'), 'utf8'))

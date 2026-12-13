@@ -3,6 +3,7 @@ import { deepEqual, equal, ok, rejects } from 'node:assert/strict'
 import { config } from '../src/config.js'
 import {
   encodePackageName,
+  extractPackageScope,
   resolveDependencyName,
   computeMedian,
   parseBlogMetrics,
@@ -30,9 +31,12 @@ function textResponse (body, status = 200, statusText = 'OK') {
 }
 
 describe('collect helpers', () => {
-  it('encodes scoped and unscoped npm package names, resolves npm: aliases, and computes medians', () => {
+  it('encodes package names, extracts scopes, resolves npm: aliases, and computes medians', () => {
     equal(encodePackageName('@codin-gg/ctx'), '@codin-gg%2Fctx')
     equal(encodePackageName('plain-pkg'), 'plain-pkg')
+    equal(extractPackageScope('@codin-gg/ctx'), 'codin-gg')
+    equal(extractPackageScope('@/invalid'), null)
+    equal(extractPackageScope('plain-pkg'), null)
     equal(resolveDependencyName('ws', '^8.18.0'), 'ws')
     equal(resolveDependencyName('wrap-ansi-cjs', 'npm:wrap-ansi@^7.0.0'), 'wrap-ansi')
     equal(resolveDependencyName('ctx-alias', 'npm:@codin-gg/ctx@^0.2.0'), '@codin-gg/ctx')
@@ -107,7 +111,7 @@ describe('collectGitHubMetrics', () => {
     )
   })
 
-  it('queries contributions, tenure, upstream PRs/repos/reviews, paginated stars, and 30d CI health', async () => {
+  it('queries contributions, orgs, tenure, upstream PRs/repos/reviews, paginated stars, and 30d CI health', async () => {
     process.env.GITHUB_TOKEN = 'env-token'
     const fixedNow = new Date('2026-12-13T03:17:00.000Z')
     const calls = []
@@ -128,6 +132,14 @@ describe('collectGitHubMetrics', () => {
             data: {
               user: {
                 createdAt: '2013-04-10T00:00:00Z',
+                organizations: {
+                  totalCount: 5,
+                  nodes: [
+                    { login: 'devlogs' },
+                    { login: 'codin-gg' },
+                    {}
+                  ]
+                },
                 contributionsCollection: {
                   contributionYears: [2026, 2025, 2024],
                   contributionCalendar: { totalContributions: 1215 }
@@ -314,6 +326,7 @@ describe('collectGitHubMetrics', () => {
     const result = await collectGitHubMetrics(config, { fetchImpl: fetchMock, now: fixedNow })
     deepEqual(result, {
       yearsShipping: 14,
+      githubOrgs: 5,
       contributions: 1215,
       totalContributions: 2820,
       upstreamPrs: 37,
@@ -372,6 +385,7 @@ describe('collectGitHubMetrics', () => {
     })
 
     equal(emptyCiResult.yearsShipping, 0)
+    equal(emptyCiResult.githubOrgs, 1)
     equal(emptyCiResult.ciGreenRate, 0)
     equal(emptyCiResult.medianCiSeconds, 0)
 
@@ -435,9 +449,10 @@ describe('collectGitHubMetrics', () => {
 })
 
 describe('collectNpmMetrics', () => {
-  it('aggregates supply-chain, install size, ESM, provenance, and transitive dependency metrics', async () => {
+  it('discovers npm orgs, merges org packages, and aggregates weekly/yearly downloads and supply-chain metrics', async () => {
     const customConfig = {
       ...config,
+      npmOrgs: ['codin-gg', 'unregistered-org'],
       runtimeDepsIgnoreList: ['ignored-pkg']
     }
 
@@ -447,18 +462,35 @@ describe('collectNpmMetrics', () => {
 
       if (url === 'https://registry.npmjs.org/-/v1/search?text=maintainer:ivoputzer&size=250') {
         return jsonResponse({
-          total: 4,
+          total: 5,
           objects: [
             { package: { name: '@codin-gg/ctx' } },
+            { package: { name: '@quecto/test' } },
+            { package: { name: '@ivoputzer/personal-scoped' } },
             { package: { name: 'deprecated-pkg' } },
-            { package: { name: 'ignored-pkg' } },
-            { package: { name: 'wrapper-pkg' } }
+            { package: { name: 'ignored-pkg' } }
           ]
         })
       }
 
+      if (url === 'https://registry.npmjs.org/-/org/codin-gg/package') {
+        return jsonResponse({ '@codin-gg/ctx': 'write', '@codin-gg/team-pkg': 'write' })
+      }
+      if (url === 'https://registry.npmjs.org/-/org/quecto/package') {
+        return jsonResponse({ '@quecto/test': 'write' })
+      }
+      if (url === 'https://registry.npmjs.org/-/org/unregistered-org/package') {
+        return jsonResponse({ code: 'ResourceNotFound' }, 404, 'Not Found')
+      }
+
       if (url === 'https://api.npmjs.org/downloads/point/last-year/@codin-gg%2Fctx') {
         return jsonResponse({ downloads: 40_000 })
+      }
+      if (url === 'https://api.npmjs.org/downloads/point/last-year/@quecto%2Ftest') {
+        return jsonResponse({ downloads: 500 })
+      }
+      if (url === 'https://api.npmjs.org/downloads/point/last-year/@codin-gg%2Fteam-pkg') {
+        return jsonResponse({ downloads: 1_000 })
       }
       if (url === 'https://api.npmjs.org/downloads/point/last-year/deprecated-pkg') {
         return jsonResponse({ downloads: 8_210 })
@@ -466,7 +498,20 @@ describe('collectNpmMetrics', () => {
       if (url === 'https://api.npmjs.org/downloads/point/last-year/ignored-pkg') {
         return jsonResponse({})
       }
-      if (url === 'https://api.npmjs.org/downloads/point/last-year/wrapper-pkg') {
+      if (url === 'https://api.npmjs.org/downloads/point/last-year/@ivoputzer%2Fpersonal-scoped') {
+        return jsonResponse({ error: 'not found' }, 404, 'Not Found')
+      }
+
+      if (url === 'https://api.npmjs.org/downloads/point/last-week/@codin-gg%2Fctx') {
+        return jsonResponse({ downloads: 900 })
+      }
+      if (url === 'https://api.npmjs.org/downloads/point/last-week/@quecto%2Ftest') {
+        return jsonResponse({ downloads: 25 })
+      }
+      if (url === 'https://api.npmjs.org/downloads/point/last-week/@codin-gg%2Fteam-pkg') {
+        return jsonResponse({ downloads: 75 })
+      }
+      if (url.startsWith('https://api.npmjs.org/downloads/point/last-week/')) {
         return jsonResponse({ error: 'not found' }, 404, 'Not Found')
       }
 
@@ -481,6 +526,16 @@ describe('collectNpmMetrics', () => {
           }
         })
       }
+      if (url === 'https://registry.npmjs.org/@quecto%2Ftest/latest') {
+        return jsonResponse({
+          name: '@quecto/test',
+          type: 'module',
+          dist: { unpackedSize: 5_000 }
+        })
+      }
+      if (url === 'https://registry.npmjs.org/@ivoputzer%2Fpersonal-scoped/latest') {
+        return jsonResponse({ name: '@ivoputzer/personal-scoped' })
+      }
       if (url === 'https://registry.npmjs.org/deprecated-pkg/latest') {
         return jsonResponse({
           name: 'deprecated-pkg',
@@ -489,9 +544,9 @@ describe('collectNpmMetrics', () => {
           dist: { unpackedSize: 999_999 }
         })
       }
-      if (url === 'https://registry.npmjs.org/wrapper-pkg/latest') {
+      if (url === 'https://registry.npmjs.org/@codin-gg%2Fteam-pkg/latest') {
         return jsonResponse({
-          name: 'wrapper-pkg',
+          name: '@codin-gg/team-pkg',
           exports: './index.mjs',
           dependencies: {
             '@codin-gg/ctx': '^0.2.0',
@@ -529,17 +584,20 @@ describe('collectNpmMetrics', () => {
 
     const result = await collectNpmMetrics(customConfig, { fetchImpl: fetchMock })
     deepEqual(result, {
-      npmPackages: 4,
-      activePackages: 2,
-      npmDownloads: 48_210,
-      installSize: 25_000,
-      zeroDepPackages: 1,
+      npmOrgs: 2,
+      npmPackages: 6,
+      activePackages: 4,
+      npmWeeklyDownloads: 1_000,
+      npmDownloads: 49_710,
+      installSize: 30_000,
+      zeroDepPackages: 3,
       runtimeDeps: 3,
       transitiveDeps: 3,
-      esmPackages: 2,
+      esmPackages: 3,
       npmProvenance: 1
     })
     ok(!requestedUrls.includes('https://registry.npmjs.org/ignored-pkg/latest'))
+    ok(!requestedUrls.includes('https://registry.npmjs.org/-/org/ivoputzer/package'))
     equal(requestedUrls.filter((u) => u === 'https://registry.npmjs.org/@codin-gg%2Fctx/latest').length, 1)
   })
 
@@ -554,8 +612,14 @@ describe('collectNpmMetrics', () => {
       if (url === 'https://registry.npmjs.org/-/v1/search?text=maintainer:ivoputzer&size=250&from=250') {
         return jsonResponse({ objects: secondPage })
       }
+      if (url.startsWith('https://registry.npmjs.org/-/org/')) {
+        return jsonResponse({}, 404, 'Not Found')
+      }
       if (url.startsWith('https://api.npmjs.org/downloads/point/last-year/')) {
         return jsonResponse({ downloads: 1 })
+      }
+      if (url.startsWith('https://api.npmjs.org/downloads/point/last-week/')) {
+        return jsonResponse({ downloads: 2 })
       }
       if (url.endsWith('/latest')) {
         return jsonResponse({})
@@ -563,9 +627,11 @@ describe('collectNpmMetrics', () => {
       throw new Error(`Unexpected URL: ${url}`)
     }
 
-    const result = await collectNpmMetrics(config, { fetchImpl: fetchMock })
+    const result = await collectNpmMetrics({ ...config, npmOrgs: undefined }, { fetchImpl: fetchMock })
+    equal(result.npmOrgs, 0)
     equal(result.npmPackages, 251)
     equal(result.activePackages, 251)
+    equal(result.npmWeeklyDownloads, 502)
     equal(result.npmDownloads, 251)
     equal(result.zeroDepPackages, 251)
     equal(result.runtimeDeps, 0)
@@ -574,11 +640,18 @@ describe('collectNpmMetrics', () => {
 
   it('handles empty search responses without objects field', async () => {
     const result = await collectNpmMetrics(config, {
-      fetchImpl: async () => jsonResponse({})
+      fetchImpl: async (url) => {
+        if (url.startsWith('https://registry.npmjs.org/-/org/')) {
+          return jsonResponse({}, 404, 'Not Found')
+        }
+        return jsonResponse({})
+      }
     })
     deepEqual(result, {
+      npmOrgs: 0,
       npmPackages: 0,
       activePackages: 0,
+      npmWeeklyDownloads: 0,
       npmDownloads: 0,
       installSize: 0,
       zeroDepPackages: 0,
@@ -677,6 +750,7 @@ describe('collectBlogMetrics and collectMetrics', () => {
             data: {
               user: {
                 createdAt: '2013-01-01T00:00:00Z',
+                organizations: { totalCount: 5, nodes: [{ login: 'codin-gg' }] },
                 contributionsCollection: { contributionCalendar: { totalContributions: 980 } }
               },
               upstreamReviews: { issueCount: 12 }
@@ -709,8 +783,17 @@ describe('collectBlogMetrics and collectMetrics', () => {
       if (url.startsWith('https://registry.npmjs.org/-/v1/search')) {
         return jsonResponse({ total: 1, objects: [{ package: { name: '@codin-gg/ctx' } }] })
       }
+      if (url === 'https://registry.npmjs.org/-/org/codin-gg/package') {
+        return jsonResponse({ '@codin-gg/ctx': 'write' })
+      }
+      if (url === 'https://registry.npmjs.org/-/org/quecto/package') {
+        return jsonResponse({}, 404, 'Not Found')
+      }
       if (url.startsWith('https://api.npmjs.org/downloads/point/last-year/')) {
         return jsonResponse({ downloads: 1500 })
+      }
+      if (url.startsWith('https://api.npmjs.org/downloads/point/last-week/')) {
+        return jsonResponse({ downloads: 120 })
       }
       if (url.endsWith('/latest')) {
         return jsonResponse({
@@ -732,6 +815,7 @@ describe('collectBlogMetrics and collectMetrics', () => {
       const metrics = await collectMetrics({ now: new Date('2026-12-13T00:00:00Z') })
       deepEqual(metrics, {
         yearsShipping: 14,
+        githubOrgs: 5,
         contributions: 980,
         totalContributions: 980,
         upstreamPrs: 19,
@@ -740,8 +824,10 @@ describe('collectBlogMetrics and collectMetrics', () => {
         stars: 120,
         ciGreenRate: 0,
         medianCiSeconds: 0,
+        npmOrgs: 1,
         npmPackages: 1,
         activePackages: 1,
+        npmWeeklyDownloads: 120,
         npmDownloads: 1500,
         installSize: 25_103,
         zeroDepPackages: 1,
