@@ -2,7 +2,7 @@
 [![in production][badge-years-shipping]][url-github]
 -->
 
-## I'm Ivo (online that is [@ivoputzer](https://ivoputzer.github.io/social)) 🇮🇹 🇺🇸 🇩🇪
+## I'm Ivo (online that is [ivoputzer](https://ivoputzer.github.io/social)) 🇮🇹 🇺🇸 🇩🇪
 Developer at heart. I like to build things ~~for the web~~ that don't exist but should, and take things that do exist to make them **simpler, faster, and harder to break** – usually by stripping away the parts that shouldn't have been there in the first place 😅
 
 ### How i think about software
