@@ -1,7 +1,7 @@
-name: Deploy Metrics to GitHub Pages
+name: stats
 
 on:
-  workflow_dispatch: # cron: 17 3 * * *
+  workflow_dispatch: # cron: 20 4 * * *
   push:
     branches:
       - main
