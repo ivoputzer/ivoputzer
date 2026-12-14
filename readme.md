@@ -21,13 +21,13 @@ Developer at heart. I like to build things ~~for the web~~ that don't exist but 
 
 ---
 
-[![contributions (total)][badge-total-contributions]][url-github]
-[![upstream PRs][badge-upstream-prs]][url-upstream-prs]
-[![median CI][badge-median-ci]][url-repos]
 [![stars][badge-stars]][url-repos]
+[![upstream PRs][badge-upstream-prs]][url-upstream-prs]
+[![contributions (total)][badge-total-contributions]][url-github]
+[![median CI][badge-median-ci]][url-repos]
 [![weekly downloads][badge-npm-weekly-downloads]][url-npm]
 [![zero-dep pkgs][badge-zero-dep-packages]][url-npm]
-[![blog][badge-articles]][url-blog]
+[![articles][badge-articles]][url-blog]
 [![llms.txt][badge-llms-txt]][url-llms-txt]
 
 
@@ -42,10 +42,10 @@ Developer at heart. I like to build things ~~for the web~~ that don't exist but 
 </sub>
 
 [badge-years-shipping]: https://img.shields.io/endpoint?url=https%3A%2F%2Fivoputzer.github.io%2Fivoputzer%2Fyears-shipping.json&style=flat-square&logoColor=white&colorB=44CC11
-[badge-total-contributions]: https://img.shields.io/endpoint?url=https%3A%2F%2Fivoputzer.github.io%2Fivoputzer%2Ftotal-contributions.json&logo=github&logoColor=white&label=commits&colorB=44CC11
-[badge-upstream-prs]: https://img.shields.io/endpoint?url=https%3A%2F%2Fivoputzer.github.io%2Fivoputzer%2Fupstream-prs.json&label=upstream&logoColor=white
-[badge-median-ci]: https://img.shields.io/endpoint?url=https%3A%2F%2Fivoputzer.github.io%2Fivoputzer%2Fmedian-ci.json&label=%7E%20ci&logoColor=white&colorB=44CC11
 [badge-stars]: https://img.shields.io/endpoint?url=https%3A%2F%2Fivoputzer.github.io%2Fivoputzer%2Fstars.json&colorB=f7df1e
+[badge-upstream-prs]: https://img.shields.io/endpoint?url=https%3A%2F%2Fivoputzer.github.io%2Fivoputzer%2Fupstream-prs.json&label=upstream&logoColor=white
+[badge-total-contributions]: https://img.shields.io/endpoint?url=https%3A%2F%2Fivoputzer.github.io%2Fivoputzer%2Ftotal-contributions.json&logo=github&logoColor=white&label=commits&colorB=44CC11
+[badge-median-ci]: https://img.shields.io/endpoint?url=https%3A%2F%2Fivoputzer.github.io%2Fivoputzer%2Fmedian-ci.json&label=%7E%20ci&logoColor=white&colorB=44CC11
 [badge-npm-weekly-downloads]: https://img.shields.io/endpoint?url=https%3A%2F%2Fivoputzer.github.io%2Fivoputzer%2Fnpm-weekly-downloads.json&label=dl%2Fwk
 [badge-npm-downloads]: https://img.shields.io/endpoint?url=https%3A%2F%2Fivoputzer.github.io%2Fivoputzer%2Fnpm-downloads.json
 [badge-zero-dep-packages]: https://img.shields.io/endpoint?url=https%3A%2F%2Fivoputzer.github.io%2Fivoputzer%2Fzero-dep-packages.json&logo=npm&logoColor=white&label=0-dep&colorB=red
