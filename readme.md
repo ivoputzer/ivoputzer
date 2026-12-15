@@ -15,7 +15,7 @@ Developer at heart. I like to build things ~~for the web~~ that don't exist but 
 
 ---
 
-✦ **Moving to Malta and open to new roles and interesting engineering problems (`@gmail.com`, `@codin.gg`)**
+✦ **Moving to Malta. Open to new roles and interesting engineering problems (`@gmail.com`, `@codin.gg`)**
 
 ✦ Contributions, code reviews, and good conversations around open web protocols are always welcome.
 
